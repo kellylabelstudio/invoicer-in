@@ -60,21 +60,32 @@ fn save_settings(data: Data<'_>, value: Value) -> Result<Value> {
 }
 
 #[tauri::command]
-fn get_draft(data: Data<'_>) -> Result<Option<Value>> {
-    let raw: Option<String> = data
-        .lock()?
-        .query_row("SELECT data FROM draft WHERE id=1", [], |row| row.get(0))
-        .optional()
-        .map_err(store::error)?;
+fn get_draft(data: Data<'_>, invoice_id: Option<String>) -> Result<Option<Value>> {
+    let db=data.lock()?;
+    let raw: Option<String> = match invoice_id {
+        Some(id) => db.query_row("SELECT data FROM invoice_edit_drafts WHERE invoice=?1", [id], |row| row.get(0)),
+        None => db.query_row("SELECT data FROM draft WHERE id=1", [], |row| row.get(0)),
+    }.optional().map_err(store::error)?;
     raw.map(|text| serde_json::from_str(&text).map_err(|_| "The stored draft is invalid.".into()))
         .transpose()
 }
 
 #[tauri::command]
-fn save_draft(data: Data<'_>, value: Option<Value>) -> Result<()> {
+fn save_draft(data: Data<'_>, value: Option<Value>, invoice_id: Option<String>) -> Result<()> {
     let db = data.lock()?;
+    if let Some(id)=invoice_id {
+        match value {
+            Some(draft) if draft["editRecord"]["id"].as_str()==Some(id.as_str()) && draft.to_string().len()<=5_100_000 => {
+                db.execute("INSERT INTO invoice_edit_drafts(invoice,data) VALUES (?1,?2)
+                    ON CONFLICT(invoice) DO UPDATE SET data=excluded.data",params![id,draft.to_string()]).map_err(store::error)?;
+            }
+            None => {db.execute("DELETE FROM invoice_edit_drafts WHERE invoice=?1",[id]).map_err(store::error)?;}
+            _ => return Err("Invalid invoice edit draft.".into()),
+        }
+        return Ok(());
+    }
     match value {
-        Some(draft) if draft.to_string().len() <= 2_000_000 => {
+        Some(draft) if draft.to_string().len() <= 5_100_000 => {
             db.execute(
                 "INSERT INTO draft VALUES (1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                 [draft.to_string()],
@@ -141,6 +152,16 @@ fn issue_invoice(data: Data<'_>, value: Value, pdf: String) -> Result<String> {
 }
 
 #[tauri::command]
+fn revise_invoice(data: Data<'_>, gate: State<'_, DriveGate>, id: String, revision: i64, value: Value, pdf: String) -> Result<()> {
+    if pdf.len() > 45_000_000 {
+        return Err("The encoded PDF exceeds the supported size.".into());
+    }
+    let pdf = STANDARD.decode(pdf).map_err(|_| "Invalid encoded PDF.")?;
+    let _guard = gate.0.try_lock().map_err(|_| "Drive is busy. Save your changes again in a moment.")?;
+    store::revise(&mut *data.lock()?, &id, revision, &value, pdf)
+}
+
+#[tauri::command]
 fn list_customers(data: Data<'_>) -> Result<Vec<Value>> {
     let db = data.lock()?;
     store::customers(&db)
@@ -161,17 +182,18 @@ fn delete_customer(data: Data<'_>, id: String) -> Result<()> {
 }
 
 #[tauri::command]
-async fn export_invoice(app: AppHandle, data: Data<'_>, id: String) -> Result<bool> {
+async fn export_invoice(app: AppHandle, data: Data<'_>, id: String, revision: Option<i64>) -> Result<bool> {
     let data = Arc::clone(data.inner());
     tauri::async_runtime::spawn_blocking(move || {
-        let (number, pdf): (String, Option<Vec<u8>>) = data
-            .lock()?
-            .query_row(
-                "SELECT number,pdf FROM invoices WHERE id=?1",
-                [&id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .map_err(store::error)?;
+        let (number, pdf): (String, Option<Vec<u8>>) = {
+            let db = data.lock()?;
+            if let Some(version) = revision {
+                db.query_row("SELECT i.number,r.pdf FROM invoice_revisions r JOIN invoices i ON i.id=r.invoice
+                    WHERE i.id=?1 AND r.revision=?2", params![id,version], |row| Ok((row.get(0)?,row.get(1)?)))
+            } else {
+                db.query_row("SELECT number,pdf FROM invoices WHERE id=?1", [&id], |row| Ok((row.get(0)?,row.get(1)?)))
+            }.map_err(store::error)?
+        };
         let pdf = pdf.ok_or("This imported invoice did not include a PDF.")?;
         let name = number
             .chars()
@@ -183,6 +205,7 @@ async fn export_invoice(app: AppHandle, data: Data<'_>, id: String) -> Result<bo
                 }
             })
             .collect::<String>();
+        let name = revision.map_or_else(|| name.clone(), |r| format!("{name}-v{}",r+1));
         let Some(path) = app
             .dialog()
             .file()
@@ -511,6 +534,7 @@ fn main() {
             list_invoices,
             get_invoice,
             issue_invoice,
+            revise_invoice,
             list_customers,
             save_customer,
             delete_customer,

@@ -665,3 +665,5 @@ kbd { padding: 2px 5px; font: inherit; font-size: 12px; border: 1px solid var(--
 @media (max-width:1100px) { .accent-grid { grid-template-columns: minmax(0,1fr); } }
 @media (max-width:650px) { .material-choices { grid-template-columns: minmax(0,1fr); } .material-choice { min-height: 84px; } .crumb > span, .crumb > .ico { display: none; } .topbar-actions { gap: 4px; } .glass-toggle { padding-inline: 7px; } .display-size-button { padding-inline: 5px; font-size: 10px; } }
 @media (forced-colors:active) { .accent-swatches button { forced-color-adjust: none; } .accent-preview { border-color: CanvasText; } }
+
+button.invoice-link { padding: 3px 1px; background: transparent; border: 0; box-shadow: none; color: var(--accent-ink); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }

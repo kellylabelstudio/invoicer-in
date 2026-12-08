@@ -14,6 +14,8 @@ Extract the beta ZIP and run the setup executable in `Windows/`. Open **Invoicer
 - Search the customer address book, apply billing and dispatch details, or save a new customer from an invoice. Issued invoices retain a snapshot of the addresses and amounts.
 - **Smart ✨ sizing** is the default for new installations. It uses the available window space and Windows DPI scaling, and adjusts when resizing or moving between monitors. The starting window fits the current monitor's work area, excluding the taskbar. The toolbar shows the current percentage and opens **Settings → Appearance**, where 100%, 90%, 80%, and 75% manual overrides and Comfortable or Compact spacing remain available. Existing manual choices are preserved. Display scaling does not change invoice paper size or PDF output.
 - Switch between side-by-side live preview and a full-width form. Choose the freight layout based on the corrected SSKT invoice with Container fields, ruled address boxes, and right-aligned tax totals, or use the standard A4 template. Move and resize fields, adjust table columns and page dimensions, snap to a grid, undo changes, and save named template copies.
+- Click an invoice number in the register to edit it. **Save changes** keeps its number and payments, archives the previous PDF, and updates the local balance. Click the number again to export a previous PDF. Invoice edits autosave independently of a new invoice draft.
+- New lines start at 18% total GST and 0% cess. Under CGST + SGST, the invoice shows 9% of each. Override the line rate for a different treatment.
 - Export a CSV invoice register, duplicate existing invoices into drafts, and create a local workspace backup.
 - Opt in to automatic Google Drive uploads of newly issued PDFs. Private uploads use a persistent retry queue. Share an individual invoice when you want anyone with its link to view it.
 
@@ -55,7 +57,7 @@ Build a Windows x64 installer with `npm run tauri -- build`. The setup executabl
 ## Configure Google Drive
 
 1. In your Google Cloud project, enable the Google Drive API and configure the OAuth consent screen. If the app is in testing, add the Google account you want to use as a test user.
-2. Create an OAuth client of type **Desktop app**. In Invoicer In, open **Settings → Google Drive** and enter the desktop client ID and secret there.
+2. Create an OAuth client of type **Desktop app**. In Invoicer In, open **Settings → Google Drive** and choose the downloaded Desktop client JSON, or enter its client ID and secret.
 3. Select **Connect Google Drive**, then grant access in the system browser. Once connected, enable **Automatically upload newly issued invoices** and save the settings.
 4. Issue a fictional test invoice, check that it reaches **Uploaded** in the register, and check the file's permissions in Drive. **Drive link** copies the existing URL. **Share** explicitly changes the selected file to anyone-with-the-link read access. Remove that permission in Drive to revoke it.
 

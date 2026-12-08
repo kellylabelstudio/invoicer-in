@@ -44,6 +44,13 @@ fn initialize(db: &Connection) -> Result<()> {
                  day TEXT NOT NULL, data TEXT NOT NULL, pdf BLOB, total INTEGER NOT NULL,
                  legacy INTEGER NOT NULL DEFAULT 0, UNIQUE (fy, number)
              );
+             CREATE TABLE IF NOT EXISTS invoice_edit_drafts (
+                 invoice TEXT PRIMARY KEY REFERENCES invoices(id), data TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS invoice_revisions (
+                 invoice TEXT NOT NULL REFERENCES invoices(id), revision INTEGER NOT NULL,
+                 data TEXT NOT NULL, pdf BLOB, PRIMARY KEY(invoice, revision)
+             );
              CREATE TABLE IF NOT EXISTS uploads (
                  invoice TEXT PRIMARY KEY REFERENCES invoices(id), file_id TEXT,
                  status TEXT NOT NULL, message TEXT, attempts INTEGER NOT NULL DEFAULT 0,
@@ -91,6 +98,7 @@ pub struct Summary {
     pub total: i64,
     pub legacy: bool,
     pub has_pdf: bool,
+    pub revision: i64,
     pub drive_id: Option<String>,
     pub drive_status: Option<String>,
     pub drive_message: Option<String>,
@@ -106,7 +114,8 @@ pub fn invoices(db: &Connection) -> Result<Vec<Summary>> {
             "SELECT i.id, i.number, i.day, COALESCE(json_extract(i.data, '$.buyer.name'), ''),
          i.total, i.legacy, i.pdf IS NOT NULL, u.file_id, u.status, u.message,
          COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice=i.id),0),
-         COALESCE(json_extract(i.data,'$.dueDate'),'')
+         COALESCE(json_extract(i.data,'$.dueDate'),''),
+         (SELECT COUNT(*) FROM invoice_revisions r WHERE r.invoice=i.id)
          FROM invoices i LEFT JOIN uploads u ON u.invoice=i.id ORDER BY i.day DESC, i.rowid DESC",
         )
         .map_err(error)?;
@@ -133,6 +142,7 @@ pub fn invoices(db: &Connection) -> Result<Vec<Summary>> {
                 total: r.get(4)?,
                 legacy: r.get(5)?,
                 has_pdf: r.get(6)?,
+                revision: r.get(12)?,
                 drive_id: r.get(7)?,
                 drive_status: r.get(8)?,
                 drive_message: r.get(9)?,
@@ -203,13 +213,18 @@ pub fn next_number(db: &Connection, day: &str) -> Result<String> {
     Ok(format!("INV-{next:04}"))
 }
 
-pub fn issue(db: &mut Connection, invoice: &Value, pdf: Vec<u8>) -> Result<String> {
+fn validate_document_size(invoice: &Value, pdf: &[u8]) -> Result<()> {
     if !pdf.starts_with(b"%PDF-") || pdf.len() > 32 * 1024 * 1024 {
         return Err("The invoice PDF is invalid or exceeds 32 MB.".into());
     }
     if invoice.to_string().len() > 5_000_000 {
         return Err("The invoice and its embedded assets exceed the supported size.".into());
     }
+    Ok(())
+}
+
+pub fn issue(db: &mut Connection, invoice: &Value, pdf: Vec<u8>) -> Result<String> {
+    validate_document_size(invoice, &pdf)?;
     let tx = db.transaction().map_err(error)?;
     let preferences = settings(&tx)?;
     if preferences["seller"] != invoice["seller"] {
@@ -246,6 +261,59 @@ pub fn issue(db: &mut Connection, invoice: &Value, pdf: Vec<u8>) -> Result<Strin
     }
     tx.commit().map_err(error)?;
     Ok(id)
+}
+
+pub fn revise(
+    db: &mut Connection,
+    id: &str,
+    revision: i64,
+    updated: &Value,
+    pdf: Vec<u8>,
+) -> Result<()> {
+    validate_document_size(updated, &pdf)?;
+    let tx = db.transaction().map_err(error)?;
+    let original = invoice(&tx, id)?;
+    let settings = settings(&tx)?;
+    let supplier = original.get("seller").unwrap_or(&settings["seller"]);
+    if &updated["seller"] != supplier {
+        return Err("The saved supplier details changed. Reopen the invoice.".into());
+    }
+    if field(&original, "number") != field(updated, "number") {
+        return Err("Keep the original number when editing a registered invoice.".into());
+    }
+    let day = field(updated, "date");
+    if fiscal_year(date(day)?) != fiscal_year(date(field(&original, "date"))?) {
+        return Err("The invoice date must stay in its original financial year.".into());
+    }
+    // A registered IRP payload describes the invoice as originally submitted.
+    if !field(&original, "signedQr").is_empty() && (field(updated, "signedQr").is_empty() || field(updated, "signedQr") == field(&original, "signedQr")) {
+        return Err("Review the correction in your IRP workflow and supply its updated signed QR before saving.".into());
+    }
+    let irp = if !field(&original, "irn").is_empty() { "external" } else { field(&settings, "irp") };
+    let total = validate(updated, irp)?.totals.total;
+    let paid: i64 = tx.query_row("SELECT COALESCE(SUM(amount),0) FROM payments WHERE invoice=?1",
+        [id], |r| r.get(0)).map_err(error)?;
+    if total < paid {
+        return Err("The revised total is below the payments already recorded.".into());
+    }
+    let current: i64 = tx.query_row("SELECT COUNT(*) FROM invoice_revisions WHERE invoice=?1",
+        [id], |r| r.get(0)).map_err(error)?;
+    if revision != current {
+        return Err("A newer revision exists. Discard this edit and reopen the invoice.".into());
+    }
+    tx.execute("INSERT INTO invoice_revisions(invoice,revision,data,pdf)
+                SELECT id,?2,data,pdf FROM invoices WHERE id=?1", params![id,current]).map_err(error)?;
+    tx.execute("UPDATE invoices SET day=?2,data=?3,pdf=?4,total=?5 WHERE id=?1",
+               params![id,day,updated.to_string(),pdf,total]).map_err(error)?;
+    let auto = settings["driveAuto"].as_bool() == Some(true);
+    let account = field(&settings, "driveAccount");
+    let changed = tx.execute("UPDATE uploads SET status=CASE WHEN ?2 AND account=?3 THEN 'Queued' ELSE 'Outdated' END,
+                attempts=0,next_at=0,message='The local invoice was revised.' WHERE invoice=?1",params![id,auto,account]).map_err(error)?;
+    if changed == 0 && auto {
+        tx.execute("INSERT INTO uploads(invoice,status,account) VALUES (?1,'Queued',?2)",params![id,account]).map_err(error)?;
+    }
+    tx.execute("DELETE FROM invoice_edit_drafts WHERE invoice=?1", [id]).map_err(error)?;
+    tx.commit().map_err(error)
 }
 
 pub fn invoice(db: &Connection, id: &str) -> Result<Value> {
@@ -749,6 +817,34 @@ mod workflow_tests {
           "date":"2020-01-01","dueDate":"2020-02-01","number":"INV-0001","placeOfSupply":"Maharashtra","placeOfSupplyCode":"27","regime":"split",
           "items":[{"description":"Service","hsn":"996511","unit":"NOS","quantity":"1","unitPrice":"100","gstRate":"18"}]}),b"%PDF-demo".to_vec()).unwrap()
     }
+    #[test]
+    fn editing_preserves_invoice_identity_original_pdf_payments_and_other_draft() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let mut db = store.lock().unwrap();
+        let id=sample_invoice(&mut db);
+        let original=invoice(&db,&id).unwrap();
+        db.execute("INSERT INTO draft VALUES(1,'{}')",[]).unwrap();
+        db.execute("INSERT INTO invoice_edit_drafts VALUES(?1,'{}')",[&id]).unwrap();
+        save_payment(&mut db,&id,json!({"id":Uuid::new_v4().to_string(),"amount":"40","date":"2020-01-01","method":"Cash"})).unwrap();
+        let mut updated=original.clone();
+        updated["items"][0]["unitPrice"]=json!("200");
+        updated["items"][0]["cessRate"]=json!("0");
+        revise(&mut db,&id,0,&updated,b"%PDF-revised".to_vec()).unwrap();
+        let rows=invoices(&db).unwrap();
+        assert_eq!(rows.len(),1);
+        assert_eq!((rows[0].total,rows[0].balance,rows[0].revision),(23600,19600,1));
+        assert_eq!(rows[0].id,id);
+        let (archive,pdf):(String,Vec<u8>)=db.query_row("SELECT data,pdf FROM invoice_revisions WHERE invoice=?1 AND revision=0",[&id],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert_eq!(decode(archive).unwrap(),original);
+        assert_eq!(pdf,b"%PDF-demo");
+        assert_eq!(db.query_row("SELECT COUNT(*) FROM draft",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(db.query_row("SELECT COUNT(*) FROM invoice_edit_drafts",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert!(revise(&mut db,&id,0,&updated,b"%PDF-stale".to_vec()).is_err());
+        updated["items"][0]["unitPrice"]=json!("0");
+        assert!(revise(&mut db,&id,1,&updated,b"%PDF-too-low".to_vec()).is_err());
+        assert_eq!(invoices(&db).unwrap()[0].revision,1);
+    }
+
     #[test]
     fn payments_are_idempotent_exact_and_cannot_overpay() {
         let store = Store::open(Path::new(":memory:")).unwrap();

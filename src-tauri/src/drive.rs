@@ -380,6 +380,10 @@ fn upload(store: &Store, job: &Job) -> Result<()> {
             {
                 return Err("The reserved Drive file is unavailable.".into());
             }
+            google(client.patch(format!("{UPLOAD}/{id}"))
+                .query(&[("uploadType", "media")]).bearer_auth(&token)
+                .header("Content-Type", "application/pdf").body(job.pdf.clone()).send(),
+                "Drive PDF update")?;
         }
         other => {
             google(other, "Drive upload")?;
@@ -423,7 +427,7 @@ pub fn retry(store: &Store, invoice: &str) -> Result<()> {
     let changed = db
         .execute(
             "UPDATE uploads SET status='Queued',message=NULL,attempts=0,next_at=0
-         WHERE invoice=?1 AND account=?2 AND status IN ('Retrying','Failed','Paused')",
+         WHERE invoice=?1 AND account=?2 AND status IN ('Retrying','Failed','Paused','Outdated')",
             params![invoice, account],
         )
         .map_err(store::error)?;

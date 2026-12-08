@@ -17,7 +17,7 @@ const state = {
   splitView:localStorage.getItem('invoicer-preview-mode')!=='form', layoutUndo:[], layoutRedo:[], snap:false, layoutZoom:false
 };
 const emptyAmounts = () => ({lines:[],totals:{taxable:0,cgst:0,sgst:0,igst:0,cess:0,total:0}});
-const emptyLine = () => ({description:'',hsn:'',quantity:'1',unit:'NOS',unitPrice:'',discount:'',gstRate:'',cessRate:''});
+const emptyLine = () => ({description:'',hsn:'',quantity:'1',unit:'NOS',unitPrice:'',discount:'',gstRate:'18',cessRate:'0'});
 const partyFields = [['name','Name'],['address','Address'],['address2','Address line 2'],['pan','PAN'],['gstin','GSTIN'],['state','State or UT'],['stateCode','State code'],['email','Email'],['phone','Phone']];
 const text = (value) => String(value ?? '');
 const search = (filter, values) => values.some(value => text(value).toLowerCase().includes(filter.trim().toLowerCase()));
@@ -58,9 +58,16 @@ function today() {
 function activeTemplate() { return state.settings.template ?? freightTemplate; }
 const paymentFields = [['holder','Account holder'],['bank','Bank name'],['account','Account number'],['ifsc','IFSC'],['branch','Branch (optional)']];
 function invoiceSnapshot() {
-  const d={...clone(state.draft),seller:clone(state.settings.seller)};
-  d.printDate=today();delete d.payment;
-  if(d.includePayment) d.payment={...clone(state.settings.payment??{}),method:d.paymentMethod??'bank'};
+  const d=clone(state.draft);
+  const editing=Boolean(d.editRecord);
+  delete d.editRecord;
+  if(!editing || !d.seller) d.seller=clone(state.settings.seller);
+  d.printDate=today();
+  if(d.includePayment) {
+    const method=d.paymentMethod??'bank';
+    const details=editing && d.payment?.method===method ? d.payment : state.settings.payment;
+    d.payment={...clone(details??{}),method};
+  } else delete d.payment;
   return d;
 }
 function rememberLayout(previous = state.layout) {
@@ -119,11 +126,11 @@ function invoiceRows() {
     const attr=`data-id="${e(r.id)}"`;
     const status = r.driveStatus;
     const tag = !status ? '—' : `<span title="${e(r.driveMessage)}" class="tag ${status==='Uploaded'?'ok':status==='Failed'?'error':'warn'}">${e(status)}</span>`;
-    return `<tr><td><strong>${e(r.number)}</strong> ${r.legacy?'<span class="tag">Imported</span>':''}</td><td>${e(r.buyer)||'—'}</td>
+    return `<tr><td>${btn('edit-invoice',r.number,'invoice-link',attr+' aria-label="Edit invoice '+e(r.number)+'"')} ${r.legacy?'<span class="tag">Imported</span>':''}</td><td>${e(r.buyer)||'—'}</td>
       <td>${e(displayDate(r.day))}</td><td class="money">${amount(r.total)}<br><small>${amount(r.balance??r.total)} outstanding</small></td><td><span class="tag ${r.paymentStatus==='Paid'?'ok':r.paymentStatus==='Overdue'?'error':''}">${e(r.paymentStatus??'Issued')}</span></td><td>${tag}</td>
       <td><div class="actions">${btn('payments','Payments','',attr)}${r.hasPdf?btn('export','PDF','',attr):''}${btn('duplicate','Duplicate','subtle',attr)}
         ${status==='Uploaded'?btn('copy-link','Drive link','subtle',attr)+btn('share-link','Share','subtle',attr):''}
-        ${['Failed','Retrying','Paused'].includes(status)?btn('retry','Retry','subtle',attr):''}</div></td></tr>`;
+        ${['Failed','Retrying','Paused','Outdated'].includes(status)?btn('retry',status==='Outdated'?'Update Drive PDF':'Retry','subtle',attr):''}</div></td></tr>`;
   }).join('')}</tbody></table></div>`;
 }
 function invoicesView() {
@@ -136,7 +143,7 @@ function invoicesView() {
     ['people','Saved customers',state.customers.length,'Ready to reuse on a new invoice']
   ];
   return heading('Invoices','Create GST invoices and find every invoice you’ve issued.',
-    btn('new',state.draft?'Open draft':'New invoice','primary','','plus'),'India · GST workspace')+
+    btn('new',state.draft && !state.draft.editRecord?'Open draft':'New invoice','primary','','plus'),'India · GST workspace')+
     `${setupChecklist()}<div class="stats">${metrics.map(([glyph,label,value,caption],index)=>
       `<section class="card stat ${index===0?'stat-featured':''}"><div class="stat-head"><span class="stat-icon">${icon(glyph)}</span><span class="k">${label}</span></div>
         <strong>${value}</strong><p>${caption}</p></section>`).join('')}</div>
@@ -158,7 +165,7 @@ function partyGrid(prefix,data={}) {
 }
 function lines(d) {
   const columns = [['code','Item code'],['description','Description','double'],['hsn','HSN / SAC','double'],['quantity','Quantity'],['unit','Unit / UQC'],
-    ['unitPrice','Unit price (₹)'],['discount','Discount (₹)'],['gstRate','GST %'],['cessRate','Cess %']];
+    ['unitPrice','Unit price (₹)'],['discount','Discount (₹)'],['gstRate','Total GST %'],['cessRate','Cess %']];
   return `<div class="items">${d.items.map((item,index)=>`<article class="item"><div class="item-head"><h3>Item ${index+1}</h3>
     ${btn('save-line-service','Save to catalogue','subtle',`data-id="${index}"`)}${btn('remove-item','Remove','subtle danger',`data-id="${index}" ${d.items.length===1?'disabled':''}`)}</div>
     <div class="grid">${columns.map(([key,label,cls])=>`<div class="${cls??''}">${field(`items.${index}.${key}`,label,item[key],'text',
@@ -173,18 +180,22 @@ function draftView() {
   const buyerActions=btn('from-draft','Save as customer','subtle');
   const previewBtn=(id,label)=>btn('panel',label,'',`data-id="${id}" aria-pressed="${state.panel===id}"`);
   const editorTabs=[['details','Details'],['customer','Customer'],['items','Line items'],['notes','Notes']];
+  const editing=d.editRecord;
+  const versions=editing?.revision ? Array.from({length:editing.revision},(_,i)=>
+    `<option value="${i}">Version ${i+1}</option>`).reverse().join('') : '';
   const tabs=editorTabs.map(([key,label])=>btn('editor-tab',label,'subtle',`data-id="${key}" aria-pressed="${state.editorTab===key}"`)).join('');
   const hide=key=>state.editorTab===key?'':'hidden';
-  return heading('Invoice editor','Add your invoice details, choose a customer and review the PDF.','',`Draft · ${e(d.number)}`)+
+  return heading(editing?'Edit invoice':'Invoice editor',editing?'Save changes to update this entry in the register.':'Add your invoice details, choose a customer and review the PDF.','',`${editing?'Registered invoice':'Draft'} · ${e(d.number)}`)+
+    (versions?`<div class="actions"><label>Previous PDFs <select name="previousVersion">${versions}</select></label>${btn('export-version','Export selected PDF')}</div>`:'')+
     `${state.issueError?`<p class="notice error" role="alert">${e(state.issueError)}</p>`:''}<div class="editor-command"><div class="segment" aria-label="Editor view">${previewBtn('form','Form')}${previewBtn('preview','Preview')}</div>
-      <div class="actions">${state.panel==='form'?btn('preview-mode',state.splitView?'Hide live preview':'Show live preview','preview-mode','','layout'):''}${`<span id="draft-save-status" class="save-status" role="status">${draftStatusText()}</span>`+btn('save-draft','Save draft','','','save')}${btn('discard','Discard draft','subtle danger')}${btn('issue','Issue invoice','primary',state.locked?'disabled':'','save')}</div></div>
+      <div class="actions">${state.panel==='form'?btn('preview-mode',state.splitView?'Hide live preview':'Show live preview','preview-mode','','layout'):''}${`<span id="draft-save-status" class="save-status" role="status">${draftStatusText()}</span>`+btn('save-draft','Save draft','','','save')}${btn('discard','Discard draft','subtle danger')}${btn('issue',editing?'Save changes':'Issue invoice','primary',state.locked?'disabled':'','save')}</div></div>
     <div class="editor" data-panel="${state.panel}" data-preview="${state.splitView?'split':'form'}"><div class="pane form panel-list" id="draft-form">
     <nav class="editor-tabs" aria-label="Invoice sections">${tabs}</nav><div class="panel-list" ${hide('details')}>
     ${!state.settings.seller?.gstin?`<p class="notice">Set up your supplier GSTIN and address in Settings before issuing your first invoice.</p>`:''}
-    ${section('Invoice details',`<div class="grid">${field('number','Invoice number',d.number,'text','maxlength="16"')+field('date','Invoice date',d.date,'date')+
+    ${section('Invoice details',`<div class="grid">${field('number','Invoice number',d.number,'text',editing?'readonly':'maxlength="16"')+field('date','Invoice date',d.date,'date')+
       field('dueDate','Payment due date (optional)',d.dueDate,'date')+placeOfSupply(d)+
       select('regime','India GST treatment',d.regime,[['split','CGST + SGST'],['utgst','CGST + UTGST'],['igst','IGST']])+
-      toggle('reverseCharge','Reverse charge applies',d.reverseCharge)}</div>`,btn('next-number','Get next number','subtle'))}
+      toggle('reverseCharge','Reverse charge applies',d.reverseCharge)}</div>`,editing?'':btn('next-number','Get next number','subtle'))}
     ${section('Shipment details',`<div class="grid">${shipmentFields.map(([key,label])=>field(key,label,d[key],key==='orderDate'?'date':'text')).join('')}</div>`)}
     </div><div class="panel-list" ${hide('customer')}>
     ${section('Buyer',`<div class="customer-lookup"><div class="grid">${searchBox('draftCustomerSearch',state.draftSearch??'','Find by name or GSTIN')}
@@ -192,12 +203,12 @@ function draftView() {
       ${partyGrid('buyer',d.buyer)}`,buyerActions)}
     ${section('Shipping / dispatch',partyGrid('ship',d.ship),btn('same-address','Copy billing address','subtle'))}
     </div><div class="panel-list" ${hide('items')}>
-    ${section('Line items',servicePicker()+lines(d),btn('add-item','Add line','','','plus'))}</div><div class="panel-list" ${hide('notes')}>
+    ${section('Line items',servicePicker()+'<p class="muted">Enter the combined GST rate. For CGST + SGST, 18% splits into 9% each. Cess is separate.</p>'+lines(d),btn('add-item','Add line','','','plus'))}</div><div class="panel-list" ${hide('notes')}>
     ${section('Notes and payment',`<div class="grid">${field('paymentTerms','Payment terms',d.paymentTerms)+field('insurance','Insurance by',d.insurance)+
       field('transactionType','Transaction type',d.transactionType)+field('notes','Notes',d.notes,'textarea')}</div>
       <div class="payment-choice">${toggle('includePayment','Print a payment QR on this invoice',d.includePayment)}${select('paymentMethod','Payment QR type',d.paymentMethod??'bank',[['upi','UPI · scan to pay'],['bank','Bank transfer details']])}</div>
       <p class="muted">Add your payment details in Settings. UPI payments are recorded after you confirm receipt.</p>`)}
-    ${state.settings.irp==='external'?section('IRP response',`<p class="notice">For applicable invoices, obtain the IRN and signed QR from your external Invoice Registration Portal workflow.</p><div class="grid">${
+    ${(state.settings.irp==='external'||d.irn)?section('IRP response',`<p class="notice">For applicable invoices, obtain the IRN and signed QR from your external Invoice Registration Portal workflow.</p><div class="grid">${
       field('irn','Invoice Reference Number',d.irn,'text','maxlength="64"')+field('signedQr','Signed QR text',d.signedQr,'textarea')}</div>`):''}
     </div></div><section class="card preview pane"><div class="preview-head"><h2>Print preview</h2><div class="actions">${btn('prev-page','‹','square','aria-label="Previous page"')}
       <span id="page-label" class="muted">1 / 1</span>${btn('next-page','›','square','aria-label="Next page"')}${btn('zoom',state.zoom?'Fit':'100%','','aria-label="Change preview zoom"')}</div></div>
@@ -281,7 +292,7 @@ function settingsView() {
       ${connected?`<p class="notice">New uploads are private. Use Share on a specific invoice to turn on anyone-with-the-link access.</p>
         ${toggle('driveAuto','Automatically upload newly issued invoices',s.driveAuto)}`:
         `<div id="drive-form" class="grid">${field('clientId','Desktop OAuth client ID','','text','autocomplete="off"')+
-           field('clientSecret','Desktop OAuth client secret','','password','autocomplete="off"')}</div><p class="muted">Setup steps are in the project README.</p>`}`,
+           field('clientSecret','Desktop OAuth client secret','','password','autocomplete="off"')}</div><p class="muted">Enable the Google Drive API in Google Cloud and create a Desktop app OAuth client. Choose its downloaded JSON file to fill both fields, or paste them above. If the project is in Testing, add the sign-in email under Audience → Test users.</p><label class="field"><span>Desktop client JSON</span><input type="file" name="driveCredentials" accept=".json,application/json"></label><p class="muted">After connecting, enable automatic uploads and save settings.</p>`}`,
       connected?btn('disconnect','Disconnect','subtle'):btn('connect','Connect Google Drive','','','cloud'))}
     ${section('Local data',`<p class="muted">Import your Python invoice and customer history or create a copy of this workspace database.</p>
     ${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('import','Import from Python')+btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
@@ -348,7 +359,7 @@ function layoutPreview() {
   const warning=document.querySelector('#layout-error');
   if(!node || !warning) return;
   const d=example();
-  const line={taxable:150000,cgst:13500,sgst:13500,total:177000};
+  const line={taxable:150000,cgst:13500,sgst:13500,igst:0,cess:0,total:177000};
   try {
     const pages=documentPages(d,{lines:[line],totals:line},state.layout,state.exampleQr,measure,{paymentQr:state.exampleQr});
     node.style.setProperty('--paper-width',state.layout.width+'px');
@@ -369,7 +380,7 @@ function persistDraft() {
   clearTimeout(draftTimer);
   const value=state.draft?clone(state.draft):null;
   const revision=state.draftRevision;
-  draftWrite=draftWrite.catch(()=>{}).then(()=>invoke('save_draft',{value})).then(()=>{
+  draftWrite=draftWrite.catch(()=>{}).then(()=>invoke('save_draft',{value,invoiceId:value?.editRecord?.id??null})).then(()=>{
     if(revision===state.draftRevision){state.draftSaveStatus='saved';state.savedAt=new Date();updateDraftStatus();}
   },error=>{if(revision===state.draftRevision){state.draftSaveStatus='error';updateDraftStatus();}throw error;});
   return draftWrite;
@@ -379,6 +390,7 @@ async function refresh() {
   Object.assign(state,{settings:s,customers,invoices,drive,services,info});
 }
 async function openDraft(base=null) {
+  if(state.draft?.editRecord) {await persistDraft();state.draft=await invoke('get_draft');}
   if(base || !state.draft) {
     const date=today();
     const number=await invoke('new_number',{date});
@@ -390,6 +402,9 @@ async function openDraft(base=null) {
     state.draftSearch='';state.draftServiceFilter='';
     await persistDraft();
   }
+  showEditor();
+}
+function showEditor() {
   state.fieldErrors={};state.issueError='';
   state.view='draft';state.page=0;state.panel='form';state.editorTab='details';render();
 }
@@ -412,7 +427,10 @@ const fontBytes=()=>fetch('./assets/DejaVuSans.ttf').then(r=>{if(!r.ok)throw new
 async function issue() {
   if(state.locked || modal.open) return;
   if(!validateDraftFields())return;
-  if(!await confirm('Issue this invoice?', 'This saves the invoice number, customer details and PDF as a record. You can duplicate it for a future invoice.', 'Issue invoice')) return;
+  const edit=state.draft.editRecord;
+  if(edit) {
+    if(!await confirm('Save changes to this invoice?', 'This updates the registered invoice and keeps the previous PDF in its version history.', 'Save changes'))return;
+  } else if(!await confirm('Issue this invoice?', 'This saves the invoice number, customer details and PDF as a record. You can duplicate it for a future invoice.', 'Issue invoice')) return;
   state.locked=true;
   render();
   try {
@@ -422,11 +440,13 @@ async function issue() {
     const [qr,paymentQr,bytes]=await Promise.all([qrFor(data,quote),bankQrFor(data,quote),fontBytes()]);
     if(!globalThis.fontkit) throw new Error('The embedded PDF font library could not load. Reinstall Invoicer In.');
     const pdf=await makePdf({pdfLib:globalThis.PDFLib,fontkit:globalThis.fontkit,fontBytes:bytes,data,quote,template:activeTemplate(),qr,paymentQr});
-    await invoke('issue_invoice',{value:data,pdf:asBase64(pdf)});
+    await persistDraft();
+    if(edit) await invoke('revise_invoice',{...edit,value:data,pdf:asBase64(pdf)});
+    else await invoke('issue_invoice',{value:data,pdf:asBase64(pdf)});
     state.draft=null;state.view='invoices';
-    try { await persistDraft();await refresh(); }
-    catch(err) { notify(`Invoice issued. ${err.message??err}`,true);return; }
-    notify(`Invoice ${data.number} issued.`);
+    try { if(edit) state.draft=await invoke('get_draft');else await persistDraft();await refresh(); }
+    catch(err) { notify(`Invoice saved. ${err.message??err}`,true);return; }
+    notify(`Invoice ${data.number} ${edit?'updated':'issued'}.`);
   } catch(error) {
     state.issueError=text(error.message??error);
     showDraftError(state.issueError);
@@ -499,6 +519,20 @@ root.addEventListener('change', async event => {
       input.setAttribute('aria-invalid','true');notify('Enter a color such as #086e66.',true);
     }
     return;
+  }
+  if(input.name==='driveCredentials' && input.files?.[0]) {
+    const file=input.files[0];
+    try {
+      if(file.size>64_000)throw Error('Choose a Google Desktop app client JSON file.');
+      const client=JSON.parse(await file.text()).installed;
+      if(!client?.client_id?.endsWith('.apps.googleusercontent.com') || typeof client.client_secret!=='string' || !client.client_secret)
+        throw Error('Choose the JSON file downloaded for a Desktop app OAuth client.');
+      const form=input.closest('#settings-form');
+      form.querySelector('[name=clientId]').value=client.client_id;
+      form.querySelector('[name=clientSecret]').value=client.client_secret;
+      notify('Desktop client loaded. Choose Connect Google Drive.');
+    } catch(error){notify(error instanceof SyntaxError?'This file is not valid JSON.':error.message,true);}
+    input.value='';return;
   }
   if(input.name==='visualMode'){setVisualMode(input.value);return;}
   if(input.name==='density'){setDensity(input.value);return;}
@@ -606,6 +640,7 @@ root.addEventListener('click', async event => {
     } else if(action==='nav') {
       if(state.view==='draft') await persistDraft();
       if(state.view==='settings') state.settings=await invoke('get_settings');
+      if(id==='invoices' && state.draft?.editRecord)state.draft=await invoke('get_draft');
       state.view=id;state.fieldErrors={};
       if(id==='layout') {state.layout=clone(activeTemplate());state.layoutUndo=[];state.layoutRedo=[];state.selected='items';}
       render();
@@ -613,8 +648,22 @@ root.addEventListener('click', async event => {
     else if(action==='new') { await openDraft(); }
     else if(action==='discard') {
       if(!await confirm('Discard this draft?','This removes the current draft from this PC.','Discard draft')) return;
-      state.draft=null;await persistDraft();state.view='invoices';render();
+      const invoiceId=state.draft.editRecord?.id??null;
+      clearTimeout(draftTimer);await draftWrite.catch(()=>{});
+      await invoke('save_draft',{value:null,invoiceId});
+      state.draft=invoiceId?await invoke('get_draft'):null;state.view='invoices';render();
+    } else if(action==='edit-invoice') {
+      if(state.draft)await persistDraft();
+      const row=state.invoices.find(r=>r.id===id);
+      const pending=await invoke('get_draft',{invoiceId:id});
+      const saved=pending??await invoke('get_invoice',{id});
+      state.draft=pending??{...saved,editRecord:{id,revision:row.revision}};
+      showEditor();
+    } else if(action==='export-version') {
+      const revision=Number(root.querySelector('[name=previousVersion]').value);
+      if(await invoke('export_invoice',{id:state.draft.editRecord.id,revision}))notify('Previous PDF exported.');
     } else if(action==='duplicate') {
+      if(state.draft?.editRecord){await persistDraft();state.draft=await invoke('get_draft');}
       if(state.draft && !await confirm('Replace the current draft?','Open a copy of the selected invoice in the editor.','Replace draft')) return;
       await openDraft(await invoke('get_invoice',{id}));
     } else if(action==='panel' || action==='editor-tab') {
@@ -816,7 +865,7 @@ function servicesView() {
 function serviceView() {
   const s=state.service;
   return heading(s.id?'Edit service':'New service','Choose your usual rates. You can adjust them on an individual invoice.',btn('cancel-service','Cancel')+btn('save-service','Save service','primary','','save'),'Service catalogue')+
-    `<div id="service-form">${section('Service details',`<div class="grid">${[['code','Item code'],['description','Description'],['hsn','HSN / SAC'],['unit','Unit / UQC'],['unitPrice','Unit price (₹)'],['gstRate','GST %'],['cessRate','Cess %']].map(([key,label])=>field(key,label,s[key],'text',['unitPrice','gstRate','cessRate'].includes(key)?'inputmode="decimal" maxlength="18"':'maxlength="220"')).join('')}</div>`)}</div>`;
+    `<div id="service-form">${section('Service details',`<div class="grid">${[['code','Item code'],['description','Description'],['hsn','HSN / SAC'],['unit','Unit / UQC'],['unitPrice','Unit price (₹)'],['gstRate','Total GST %'],['cessRate','Cess %']].map(([key,label])=>field(key,label,s[key],'text',['unitPrice','gstRate','cessRate'].includes(key)?'inputmode="decimal" maxlength="18"':'maxlength="220"')).join('')}</div>`)}</div>`;
 }
 function newPayment(row) {
   return {id:crypto.randomUUID(),amount:((row.balance??row.total)/100).toFixed(2),date:today(),method:'Bank transfer',reference:'',note:''};
