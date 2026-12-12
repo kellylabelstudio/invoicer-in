@@ -117,8 +117,13 @@ function frame(content) {
         ${appearanceControls(true)}</div>
       </div>${content}</main></div>`;
 }
+function filteredInvoices() {
+  return state.invoices.filter(row=>search(state.filter, [
+    row.number, row.buyer, row.day, displayDate(row.day), row.driveStatus, row.paymentStatus
+  ]));
+}
 function invoiceRows() {
-  const rows = state.invoices.filter(row=>search(state.filter,[row.number,row.buyer,row.day,row.driveStatus,row.paymentStatus]));
+  const rows = filteredInvoices();
   if (!rows.length) return `<div class="empty">${icon('invoice')}<h2>${state.filter?'No matching invoices':'No invoices yet'}</h2>
     <p>${state.filter?'Try an invoice number, customer or date.':'Create a tax invoice or import records from the Python app.'}</p>${
       state.filter?'':btn('new','New invoice','primary','','plus')}</div>`;
@@ -317,18 +322,26 @@ function example() {
 }
 const ctx=document.createElement('canvas').getContext('2d');
 const measure=(value,size,style)=>{ctx.font=`${style ?? "normal"} ${size}px "Invoice Sans"`;return ctx.measureText(value).width;};
-let lastQR;
-async function qrFor(data, quote) {
-  const payload=qrPayload(data,quote.totals);
-  if(lastQR?.payload!==payload) lastQR={payload,promise:invoke('encode_qr',{payload})};
-  return lastQR.promise;
+function cachedQrEncoder() {
+  let last;
+  return payload=>{
+    if(!payload)return null;
+    if(last?.payload===payload)return last.promise;
+    const promise=invoke('encode_qr',{payload}).catch(error=>{
+      if(last?.promise===promise) last=null;
+      throw error;
+    });
+    last={payload,promise};
+    return promise;
+  };
 }
-let lastPaymentQR;
+const encodeInvoiceQr=cachedQrEncoder();
+const encodePaymentQr=cachedQrEncoder();
+function qrFor(data,quote) {
+  return encodeInvoiceQr(qrPayload(data,quote.totals));
+}
 function bankQrFor(data,quote) {
-  const payload=paymentQrPayload(data.payment,{...quote?.totals,number:data.number,date:data.date});
-  if(!payload) return null;
-  if(lastPaymentQR?.payload!==payload)lastPaymentQR={payload,promise:invoke('encode_qr',{payload})};
-  return lastPaymentQR.promise;
+  return encodePaymentQr(paymentQrPayload(data.payment,{...quote.totals,number:data.number,date:data.date}));
 }
 async function preview() {
   const stamp=++state.latestPreview;
@@ -350,6 +363,8 @@ async function preview() {
     message.hidden=true;
   } catch(err) {
     if(stamp!==state.latestPreview || !paper.isConnected) return;
+    paper.replaceChildren();
+    document.querySelector('#page-label').textContent='—';
     message.textContent=text(err.message??err);message.hidden=false;
     document.querySelector('#preview-total').textContent='—';
   }
@@ -378,7 +393,9 @@ function queueDraft() {
 }
 function persistDraft() {
   clearTimeout(draftTimer);
-  const value=state.draft?clone(state.draft):null;
+  // A missing in-memory draft can also mean loading failed. Only Discard explicitly deletes one.
+  if(!state.draft)return draftWrite;
+  const value=clone(state.draft);
   const revision=state.draftRevision;
   draftWrite=draftWrite.catch(()=>{}).then(()=>invoke('save_draft',{value,invoiceId:value?.editRecord?.id??null})).then(()=>{
     if(revision===state.draftRevision){state.draftSaveStatus='saved';state.savedAt=new Date();updateDraftStatus();}
@@ -444,7 +461,10 @@ async function issue() {
     if(edit) await invoke('revise_invoice',{...edit,value:data,pdf:asBase64(pdf)});
     else await invoke('issue_invoice',{value:data,pdf:asBase64(pdf)});
     state.draft=null;state.view='invoices';
-    try { if(edit) state.draft=await invoke('get_draft');else await persistDraft();await refresh(); }
+    try {
+      if(edit)state.draft=await invoke('get_draft');
+      await refresh();
+    }
     catch(err) { notify(`Invoice saved. ${err.message??err}`,true);return; }
     notify(`Invoice ${data.number} ${edit?'updated':'issued'}.`);
   } catch(error) {
@@ -700,7 +720,7 @@ root.addEventListener('click', async event => {
     } else if(action==='issue') {await issue();}
     else if(action==='export') {if(await invoke('export_invoice',{id})) notify('PDF exported.');}
     else if(action==='register') {
-      const rows=state.invoices.filter(row=>search(state.filter,[row.number,row.buyer,row.day,row.driveStatus]));
+      const rows=filteredInvoices();
       if(await invoke('export_register',{csv:csvRegister(rows)})) notify('Invoice register exported.');
     } else if(action==='new-customer' || action==='edit-customer' || action==='from-draft') {
       state.fromDraft=action==='from-draft';
@@ -781,7 +801,11 @@ root.addEventListener('click', async event => {
           'Anyone who receives the link can open the PDF. You can remove this permission in Google Drive.','Enable link sharing')) return;
       await copyLink(await invoke('drive_link',{id,public:makePublic}));
     } else if(action==='backup') {
-      if(await invoke('backup')){state.info=await invoke('app_info');render();notify('Workspace backup created.');}
+      if(await invoke('backup')) {
+        state.info=await invoke('app_info');
+        if(state.view==='help')render();
+        notify('Workspace backup created.');
+      }
     } else if(action==='import') {
       const report=await invoke('import_legacy');
       if(!report) return;
@@ -813,12 +837,23 @@ async function start() {
       catch(error){notify(`Save the draft before closing. ${error.message??error}`,true);}
     });
     setInterval(async () => {
-      if(state.view!=='invoices') return;
+      if(state.view!=='invoices' || state.locked) return;
+      const previous=state.invoices;
       try {
         const rows=await invoke('list_invoices');
-        if(state.view!=='invoices' || JSON.stringify(rows)===JSON.stringify(state.invoices)) return;
+        if(state.view!=='invoices' || state.locked || state.invoices!==previous || JSON.stringify(rows)===JSON.stringify(previous))return;
+        const searchBox=root.querySelector('[name=invoiceSearch]');
+        const cursor=document.activeElement===searchBox ? [searchBox.selectionStart,searchBox.selectionEnd] : null;
+        const scrollLeft=root.querySelector('.table-wrap')?.scrollLeft;
         state.invoices=rows;
         render();
+        if(cursor) {
+          const input=root.querySelector('[name=invoiceSearch]');
+          input.focus({preventScroll:true});
+          input.setSelectionRange(...cursor);
+        }
+        const table=root.querySelector('.table-wrap');
+        if(table && scrollLeft)table.scrollLeft=scrollLeft;
       } catch { /* Keep the existing register available during a transient database error. */ }
     },4500);
   } catch(err) {root.innerHTML=`<div class="splash">${e(err.message??err)}</div>`;}
@@ -919,14 +954,21 @@ function showDraftError(message) {
 }
 async function businessAction(action,id,button) {
   if(action==='setup-step') {
-    state.view='settings';render();
+    if(state.view!=='settings') {
+      state.view='settings';
+      render();
+    }
     const name={supplier:'seller.name',tax:'irp',payment:'payment.upiId'}[id];
     root.querySelector(`[name="${name}"]`)?.focus();
   } else if(action==='new-service'||action==='edit-service'||action==='save-line-service') {
     state.serviceFromDraft=action==='save-line-service';
     state.service=action==='edit-service'?clone(state.services.find(s=>s.id===id)):
       action==='save-line-service'?clone(state.draft.items[Number(id)]):emptyLine();
-    if(action==='save-line-service'){delete state.service.id;await persistDraft();}
+    if(action==='save-line-service') {
+      delete state.service.id;
+      delete state.service.discount;
+      await persistDraft();
+    }
     state.view='service';render();
   } else if(action==='cancel-service') {
     state.view=state.serviceFromDraft?'draft':'services';render();
@@ -942,7 +984,8 @@ async function businessAction(action,id,button) {
     const service=state.services.find(s=>s.id===id);
     if(!service)throw Error('Choose a saved service first.');
     if(state.draft.items.length>=250)throw Error('An invoice supports up to 250 lines.');
-    const item={...clone(service),quantity:'1'};delete item.id;
+    const item={...clone(service),quantity:'1',discount:''};
+    delete item.id;
     const empty=state.draft.items.findIndex(line=>!line.description&&!line.unitPrice);
     if(empty>=0)state.draft.items[empty]=item;else state.draft.items.push(item);
     queueDraft();render();

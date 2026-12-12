@@ -259,6 +259,13 @@ pub fn issue(db: &mut Connection, invoice: &Value, pdf: Vec<u8>) -> Result<Strin
         )
         .map_err(error)?;
     }
+    // Commit the invoice and retire its matching draft together, even if the app closes immediately.
+    tx.execute(
+        "DELETE FROM draft WHERE id=1 AND json_extract(data,'$.number')=?1
+         AND json_extract(data,'$.date')=?2",
+        params![number, field(invoice, "date")],
+    )
+    .map_err(error)?;
     tx.commit().map_err(error)?;
     Ok(id)
 }
@@ -753,9 +760,20 @@ mod tests {
             "placeOfSupplyCode":"27","regime":"split","items":[{"description":"Freight","hsn":"996511","unit":"NOS",
             "quantity":"1","unitPrice":"100","gstRate":"18"}]
         });
+        db.execute("INSERT INTO draft VALUES(1,?1)", [record.to_string()])
+            .unwrap();
         let id = issue(&mut db, &record, b"%PDF-test".to_vec()).unwrap();
+        let count_drafts = |db: &Connection| {
+            db.query_row("SELECT COUNT(*) FROM draft", [], |r| r.get::<_, i64>(0))
+                .unwrap()
+        };
+        assert_eq!(count_drafts(&db), 0);
+        db.execute("INSERT INTO draft VALUES(1,?1)", [record.to_string()])
+            .unwrap();
         assert_eq!(next_number(&db, "2026-11-04").unwrap(), "INV-0002");
         assert!(issue(&mut db, &record, b"%PDF-test".to_vec()).is_err());
+        let retained: String = db.query_row("SELECT data FROM draft", [], |r| r.get(0)).unwrap();
+        assert_eq!(retained, record.to_string());
         saved["billing"]["address"] = json!("Updated address");
         save_customer(&db, saved).unwrap();
         assert_eq!(
@@ -764,6 +782,7 @@ mod tests {
         );
         record["date"] = json!("2027-04-01");
         assert!(issue(&mut db, &record, b"%PDF-test".to_vec()).is_ok());
+        assert_eq!(count_drafts(&db), 1);
     }
 
     #[test]
