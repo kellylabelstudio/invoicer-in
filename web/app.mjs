@@ -1,4 +1,6 @@
-import {checkPeriod,presetDates,rupees,summarize} from './summary.mjs';
+import {route,windowControls,connectTitlebar,paintWindowButton} from './window.mjs';
+import {harbour} from './harbour.mjs';
+import {checkPeriod,customerStatement,statementCustomers,presetDates,rupees,summarize} from './summary.mjs';
 import {summaryPdf} from './summary-pdf.mjs';
 import { inPeriod, invoicePeriods, registerRows, shortDay, statusLabel, numberProblem } from './register.mjs';
 import { amount, checkTemplate, clone, csvRegister, defaultTemplate, displayDate, documentPages, escapeHtml as e,
@@ -94,7 +96,7 @@ function heading(title,subtitle,actions='',eyebrow='Workspace') {
   return `<header class="pagehead"><div><span class="eyebrow">${eyebrow}</span><h1>${title}</h1><p>${subtitle}</p></div><div class="actions">${actions}</div></header>`;
 }
 function panelTitle() {
-  return {invoices:'Invoices',draft:'Invoice editor',customers:'Customers',contact:'Customer details',layout:'Layout editor',settings:'Settings',services:'Services',service:'Service details',payments:'Payments',help:'Help & about'}[state.view];
+  return {invoices:'Invoices',draft:'Invoice editor',customers:'Customers',contact:'Customer details',layout:'Layout editor',settings:'Settings',services:'Services',service:'Service details',payments:'Payments',report:'Report',help:'Help & about'}[state.view];
 }
 function appearanceControls(compact=false) {
   return `<div class="theme-switch ${compact?'compact':''}" role="group" aria-label="Appearance">${appearanceModes.map(([mode,label,glyph])=>
@@ -115,25 +117,27 @@ let filterBy='All', sortKey='day', direction=-1, period='all', popOwner=null;
 const currency=n=>n%100?amount(n):'₹'+(n/100).toLocaleString('en-IN');
 const initial=name=>e(name.trim().split(/\s+/).map(s=>s[0]||'').slice(0,2).join('').toUpperCase());
 const currentBook=()=>({name:state.settings.seller?.name?.trim()||'Your business',avatar:state.settings.profilePicture});
+const businessPortrait=book=>validLogo(book.avatar)||!validLogo(state.settings.seller?.logo)?photo(book):
+  '<span class="portrait supplier"><img alt="" src="'+state.settings.seller.logo+'"></span>';
 const photo=book=>'<span class="portrait">'+(validLogo(book.avatar)?'<img src="'+book.avatar+'" alt="">':initial(book.name))+'</span>';
 const act=(cmd,txt,glyph='',cls='',attrs='')=>'<button type="button" class="'+cls+'" data-ui="'+cmd+'" '+attrs+'>'+(glyph?icon(glyph):'')+txt+'</button>';
 const labeled=(name,txt,sym,extra='')=>'<button type="button" data-action="'+name+'" aria-label="'+e(txt)+'" title="'+e(txt)+'" '+extra+'>'+icon(sym)+'</button>';
 function frame(content){
  const book=currentBook(), connected=state.drive.connected;
- const nav=[['invoices','Invoices','invoice'],['customers','Customers','people'],['services','Services','box'],['layout','Layout editor','layout'],['settings','Settings','settings'],['help','Help & about','help']];
+ const nav=[['invoices','Invoices','invoice'],['customers','Customers','people'],['services','Services','box'],['report','Report','report'],['layout','Layout editor','layout'],['settings','Settings','settings'],['help','Help & about','help']];
  const navItem=([id,label,sym])=>{
     const current=state.view===id||id==='invoices'&&['draft','payments'].includes(state.view)||id==='customers'&&state.view==='contact'||id==='services'&&state.view==='service';
     return '<button type="button" data-action="nav" data-id="'+id+'" title="'+label+'" aria-label="'+label+'" '+(current?'aria-current="page"':'')+'>'+icon(sym)+'<span class="label">'+label+'</span></button>';
  };
  const main=state.view==='invoices';
- const upper= main?'<h1>Invoices</h1>':('<button class="backlink" data-action="nav" data-id="invoices">Invoices</button>'+icon('chevron')+'<strong>'+panelTitle()+'</strong>');
+ const upper= main?'<h1 data-tauri-drag-region>Invoices</h1>':('<button class="backlink" data-action="nav" data-id="invoices">Invoices</button>'+icon('chevron')+'<strong>'+panelTitle()+'</strong>');
  const draft=state.draft&&!state.draft.editRecord;
- return '<div class="ambient" aria-hidden="true"></div><div class="shell" data-view="'+state.view+'"><aside class="sidebar"><div class="brand"><img width="39" height="39" src="./assets/app-icon.png" alt=""><div class="brand-text"><strong>Invoicer In</strong><span>Kelly Label Studio</span></div></div>'+
+ return '<div class="ambient" aria-hidden="true"></div><div class="shell" data-view="'+state.view+'"><aside class="sidebar"><div class="brand" data-tauri-drag-region><img width="39" height="39" src="./assets/app-icon.png" alt=""><div class="brand-text"><strong>Invoicer In</strong><span>Kelly Label Studio</span></div></div>'+
  btn('new',draft?'Open draft':'Create invoice','primary sidebar-create','aria-label="'+(draft?'Open draft':'Create invoice')+'"',draft?'invoice':'plus')+
- '<nav class="nav" aria-label="Main">'+nav.slice(0,4).map(navItem).join('')+'</nav><div class="lower"><nav class="nav" aria-label="Support">'+nav.slice(4).map(navItem).join('')+'</nav><button class="profile" data-ui="profile" aria-haspopup="menu" aria-label="Switch profile · '+e(book.name)+'">'+photo(book)+'<span class="company">'+e(book.name)+'</span>'+icon('double')+'</button></div></aside>'+
- '<main class="workspace"><div class="topbar"><div class="trail">'+upper+(main?act('dates','<span>'+e(invoicePeriods(state.invoices).get(period)||'All dates')+'</span>'+icon('down'),'date','dates'):'')+'</div>'+
+ '<nav class="nav" aria-label="Main">'+nav.slice(0,5).map(navItem).join('')+'</nav>'+route+'<div class="lower"><nav class="nav" aria-label="Support">'+nav.slice(5).map(navItem).join('')+'</nav><button class="profile" data-ui="profile" aria-haspopup="menu" aria-label="Switch profile · '+e(book.name)+'">'+businessPortrait(book)+'<span class="company">'+e(book.name)+'</span>'+icon('double')+'</button></div></aside>'+
+ '<main class="workspace"><div class="topbar" data-tauri-drag-region><div class="trail" data-tauri-drag-region><div class="context" data-tauri-drag-region><span class="mini-title" data-tauri-drag-region>Invoicer In</span><div class="crumb-line" data-tauri-drag-region>'+upper+'</div></div>'+(main?act('dates','<span>'+e(invoicePeriods(state.invoices).get(period)||'All dates')+'</span>'+icon('down'),'date','dates'):'')+'</div>'+
  '<div class="topbar-actions">'+act('drive',connected?'Drive connected':'Local only',connected?'okcloud':'lock','cloudstatus '+(connected?'online':''))+
- '<div class="mats"><button type="button" class="glass-toggle" data-action="toggle-glass" data-glass-toggle aria-label="Glass appearance">'+icon('sparkles')+'<span data-glass-label>Glass</span></button><button type="button" class="display-size-button" data-action="display-settings" aria-label="Adjust display size">'+icon('monitor')+'<span data-display-size></span></button></div>'+appearanceControls(true)+'</div></div>'+content+'</main></div>';
+ '<div class="mats"><button type="button" class="glass-toggle" data-action="toggle-glass" data-glass-toggle aria-label="Glass appearance">'+icon('sparkles')+'<span data-glass-label>Glass</span></button><button type="button" class="display-size-button" data-action="display-settings" aria-label="Adjust display size" title="Adjust display size">'+icon('scale')+'<span data-display-size></span></button></div>'+appearanceControls(true)+windowControls+'</div></div><div class="page-body">'+content+'</div></main></div>';
 }
 const periodRows=()=>inPeriod(state.invoices,period,today());
 function filteredInvoices(){
@@ -148,13 +152,13 @@ function metric(type,label,sym,value,foot,decoration=''){
 function invoicesView(){
  const rows=periodRows(), count=rows.length, sum=a=>a.reduce((acc,r)=>acc+r.balance,0), total=rows.reduce((a,r)=>a+r.total,0),open=rows.filter(r=>r.balance>0), late=rows.filter(r=>r.paymentStatus==='Overdue');
  const due=sum(open),pct=total?Math.round(100*(total-due)/total):0;
- const metrics=metric('billed','Total invoiced','invoice',currency(total),count+' invoice'+(count===1?'':'s')+' issued',waves())+
+ const metrics=metric('billed','Total invoiced','invoice',currency(total),count+' invoice'+(count===1?'':'s')+' issued')+
  metric('received','Received','wallet',currency(total-due),'<span class="progress"><i style="width:'+pct+'%"></i></span>'+pct+'% collected')+
  metric('outstanding','Outstanding','time',currency(due),open.length+' open invoice'+(open.length===1?'':'s'))+
  metric('overdue','Overdue','flag',currency(sum(late)),late.length+' past due');
  const tabs=['All','Issued','Partial','Overdue','Paid'];
  if(filterBy==='Outstanding')tabs.splice(1,0,'Outstanding');
- return setupChecklist()+'<div class="numbers">'+metrics+'</div><section class="card register-card"><div class="regtop"><div class="regname"><h2>Invoice register</h2><span class="numcount">'+count+'</span></div><div class="query">'+searchBox('invoiceSearch',state.filter,innerWidth<1000?'Search invoices':'Search invoices or customers')+act('summary','Summary PDF','invoice','report-button','aria-haspopup="dialog"')+btn('register','Export CSV','export','title="Export CSV" aria-label="Export CSV"','load')+act('regmenu','','dots','quietbtn','aria-label="Register options"')+'</div></div><div class="tabrow"><nav class="tabs">'+tabs.map(id=>act('status',(id==='All'?'All invoices':id)+(id==='Overdue'?' <span class="redcount">'+late.length+'</span>':''),'','filterbutton','data-value="'+id+'" aria-pressed="'+(id===filterBy)+'"')).join('')+'</nav><button class="hint" data-action="nav" data-id="customers">'+icon('people')+state.customers.length+' saved customer'+(state.customers.length===1?'':'s')+'</button></div><div id="invoice-rows">'+invoiceRows()+'</div></section>';
+ return setupChecklist()+'<div class="numbers">'+harbour+waves()+metrics+'</div><section class="card register-card"><div class="regtop"><div class="regname"><h2>Invoice register</h2><span class="numcount">'+count+'</span></div><div class="query">'+searchBox('invoiceSearch',state.filter,'Search invoices')+btn('nav','Report','report-button','data-id="report"','report')+btn('register','Export CSV','export','title="Export CSV" aria-label="Export CSV"','load')+act('regmenu','','dots','quietbtn','aria-label="Register options"')+'</div></div><div class="tabrow"><nav class="tabs">'+tabs.map(id=>act('status',(id==='All'?'All invoices':id)+(id==='Overdue'?' <span class="redcount">'+late.length+'</span>':''),'','filterbutton','data-value="'+id+'" aria-pressed="'+(id===filterBy)+'"')).join('')+'</nav><button class="hint" data-action="nav" data-id="customers">'+icon('people')+state.customers.length+' saved customer'+(state.customers.length===1?'':'s')+'</button></div><div id="invoice-rows">'+invoiceRows()+'</div></section>';
 }
 function invoiceRows(){
   const rows=filteredInvoices();
@@ -167,11 +171,11 @@ function invoiceRows(){
     const status=statusLabel(r);
     const driveTitle=e([r.driveStatus||'Local only',r.driveMessage].filter(Boolean).join(' · '));
     return `<tr data-row="${e(r.id)}">
-      <td>${btn('edit-invoice',r.number,'invoice-link',attr+' aria-label="Edit '+e(r.number)+'"')}${r.legacy?'<small class="import-label">Imported</small>':''}</td>
+      <td>${btn('edit-invoice',r.number,'invoice-link',attr+' aria-label="Edit '+e(r.number)+'"','bill')}${r.legacy?'<small class="import-label">Imported</small>':''}</td>
       <td><div class="buyer"><span class="avatar c${cid%6}">${initial(r.buyer)}</span><span title="${e(r.buyer)}">${e(r.buyer)||'—'}</span></div></td>
       <td class="day">${e(shortDay(r.day))}</td>
       <td class="money">${currency(r.total)}${r.paid>0&&r.balance>0?'<small>'+currency(r.balance)+' due</small>':''}</td>
-      <td><button class="paymentTag ${e(status)}" data-action="payments" ${attr} title="Payments · ${currency(r.balance)} outstanding">${e(status)}</button></td>
+      <td><button class="paymentTag ${e(status)}" data-action="payments" ${attr} aria-label="${e(status)} · Record or review payments for ${e(r.number)}" title="Record or review payments · ${currency(r.balance)} outstanding"> ${icon(({Issued:'issued',Partial:'partial',Overdue:'overdue',Paid:'paid'})[status]||'time')}${e(status)}${icon('down')}</button></td>
       <td class="drivecol"><span class="driveicon ${drive}" title="${driveTitle}" aria-label="${driveTitle}">${icon(drive)}</span></td>
       <td class="qa"><div class="rowtools">${labeled('edit-invoice','Edit '+r.number,'edit',attr)}${r.hasPdf?labeled('export','Export PDF '+r.number,'invoice',attr):''}${act('more','','dots','','aria-label="More actions for '+e(r.number)+'" '+attr)}</div></td></tr>`;
   }).join('')+'</tbody></table></div><div class="tfoot">'+rows.length+' of '+periodRows().length+' invoices<span>Total '+currency(rows.reduce((a,r)=>a+r.total,0))+'</span></div>';
@@ -198,46 +202,102 @@ function panel(title,html){
   businessPanel.innerHTML='<div class="paneltop"><h2 id="panel-title">'+e(title)+'</h2>'+act('close','','close','quietbtn','aria-label="Close"')+'</div>'+html;
   businessPanel.showModal();
 }
-function summaryPanel(){
-  const now=today();
+function reportView(){
   const seller=state.settings.seller??{};
-  const [from,to]=presetDates(period,now);
-  panel('Invoice summary',`<form id="summary-form">
-    <div class="report-profile">${validLogo(seller.logo)?'<img alt="" src="'+seller.logo+'">':''}<div><strong>${e(currentBook().name)}</strong>
-      <small>${validLogo(seller.logo)?e(seller.gstin||'Supplier logo included'):'Add a logo in Settings → Supplier profile.'}</small></div></div>
-    <div class="report-shortcuts">${[['month','This month'],['last','Last month'],['fy','FY to date']].map(([v,label])=>
-      '<button type="button" class="subtle" data-preset="'+v+'">'+label+'</button>').join('')}</div>
-    <div class="report-period">${field('from','From',from,'date','required')+field('to','To',to,'date','required')}</div>
-    <small>Includes both dates and all customers, regardless of register filters. Drafts are excluded.</small>
-    <div id="report-preview" aria-live="polite"></div>
-    <label class="report-detail"><input type="checkbox" name="detailed" checked><span><b>Include detailed tables</b><small>Customers, taxes, invoices, line items, shipments, notes and payment references. Uncheck for a one-page overview.</small></span></label>
-    <div id="report-message" role="alert"></div>
-    <button class="primary" type="submit" disabled>${icon('load')}Save PDF</button>
-  </form>`);
+  const [from,to]=presetDates(period,today());
+  return `<header class="report-heading"><h1>Report</h1><p>Choose a period and preview the figures before saving a PDF.</p></header>
+  <form class="card" id="summary-form">
+    <div class="report-controls">
+      <div class="report-format" role="radiogroup" aria-label="Report type">
+        <h3>Report type</h3>
+        <label class="report-pick"><input type="radio" name="kind" value="summary" checked><span><b>Business summary</b><small>Sales, taxes, receipts and balances for all customers</small></span>${icon('report')}</label>
+        <label class="report-pick"><input type="radio" name="kind" value="statement"><span><b>Customer statement</b><small>Invoices and payments for one customer</small></span>${icon('people')}</label>
+      </div>
+      <div>
+        <h3>Date range</h3>
+        <div class="report-shortcuts">${[['month','This month'],['last','Last month'],['fy','FY to date']].map(([v,label])=>
+          '<button type="button" class="subtle" data-preset="'+v+'">'+label+'</button>').join('')}</div>
+        <div class="report-period">${field('from','From',from,'date','required')+field('to','To',to,'date','required')}</div>
+        <small>Both dates are included. Payments use the date received, even for earlier invoices.</small>
+      </div>
+      <div id="statement-customer" hidden>${select('account','Customer with activity in this period','',[])}</div>
+      <label class="report-detail"><input type="checkbox" name="detailed" checked><span>Include details<small id="report-detail-note"></small></span></label>
+      <div id="report-message" role="alert"></div>
+      <button class="primary" type="submit" disabled>${icon('load')}Save PDF</button>
+    </div>
+    <aside class="report-side">
+      <div class="sheet">
+        <div class="report-profile">${validLogo(seller.logo)?'<img alt="" src="'+seller.logo+'">':''}<div><strong>${e(currentBook().name)}</strong>
+          <small>${validLogo(seller.logo)?e(seller.gstin||''):'Add a logo in Settings → Supplier profile.'}</small></div></div>
+        <div id="report-preview" aria-live="polite"></div>
+      </div>
+      <div class="report-caption">${icon('report')}Totals preview</div>
+    </aside>
+  </form>`;
+}
+function bindReport(){
+  const now=today(),seller=state.settings.seller??{};
   const form=q('#summary-form'),fields=form.elements,preview=q('#report-preview'),message=q('#report-message');
-  const save=q('[type=submit]',form);
-  let report=null,version=0,timer;
+  const save=q('[type=submit]',form),picker=fields.account;
+  let report=null,version=0,timer,raw=null;
+  function update(){
+    report=null;save.disabled=true;
+    const single=fields.kind.value==='statement';
+    q('#statement-customer').hidden=!single;
+    q('#report-detail-note').textContent=single?'Add line items and shipment details to the transaction list.':
+      'Add customer totals, tax breakdowns, invoices, shipments and payment references.';
+    if(!raw)return;
+    message.textContent='';
+    const start=fields.from.value,end=fields.to.value;
+    if(!raw.invoices.length&&!raw.receipts.length){
+      preview.textContent='No saved invoices or payments in these dates. Try a wider range.';return;
+    }
+    if(single&&!picker.value){
+      preview.textContent='Select a customer to preview their statement.';return;
+    }
+    try{
+      const result=single?customerStatement(raw,start,end,picker.value):summarize(raw,start,end);
+      const {sums:s,bills,payments,received,customer}=result;
+      const pc=s.total?Math.round(100*s.paid/s.total):0;
+      const stats=(key,value,emph='')=>'<div class="report-line '+emph+'"><span>'+key+'</span><b>₹'+rupees(value)+'</b></div>';
+      preview.innerHTML=`<div class="sheet-title">${single?'Customer statement':'Business summary'}</div>
+        ${single?'<div class="sheet-customer">'+e(customer.name)+'</div>':''}
+        <div class="sheet-dates">${e(shortDay(start))} – ${e(shortDay(end))}</div>
+        <div class="sheet-figure"><small>Total invoiced</small><strong>₹${rupees(s.total)}</strong>
+        ${single?'':'<div class="sheet-progress"><div style="width:'+pc+'%"></div></div><small>'+pc+'% collected by end date</small>'}</div>
+        ${stats('Taxable value',s.taxable)}${stats('Tax and cess',s.tax)}
+        ${single?'':stats('Paid by end date',s.paid)+stats('Balance at end date',s.balance,'emph')}
+        ${stats('Received in period',received,'receipts emph')}
+        <div class="sheet-count">${bills.length} invoice${bills.length===1?'':'s'} · ${payments.length} payment${payments.length===1?'':'s'}</div>
+        ${single?result.activity.slice(0,3).map(({bill,payment})=>stats((bill?'Invoice ':'Payment · ')+e((bill??payment).number),bill?.total??payment.paise)).join(''):''}`;
+      report=result;save.disabled=false;
+    }catch(err){preview.replaceChildren();message.textContent=text(err.message??err);}
+  }
   function review(delay=0){
     const current=++version,start=fields.from.value,end=fields.to.value;
     clearTimeout(timer);
-    save.disabled=true;report=null;message.textContent='';preview.replaceChildren();
+    for(const b of form.querySelectorAll('[data-preset]')){
+      const pair=presetDates(b.dataset.preset,now);
+      b.setAttribute('aria-pressed',String(start===pair[0]&&end===pair[1]));
+    }
+    raw=null;picker.disabled=true;message.textContent='';preview.replaceChildren();update();
     try{checkPeriod(start,end);}catch(err){message.textContent=err.message;return;}
-    preview.textContent='Checking invoices…';
+    preview.textContent='Checking invoices and payments…';
     timer=setTimeout(async()=>{
-      if(!form.isConnected||!businessPanel.open)return;
+      if(!form.isConnected)return;
       try{
-        const raw=await invoke('report_data',{from:start,to:end});
-        if(version!==current||!form.isConnected||!businessPanel.open)return;
-        const result=summarize(raw,start,end);
-        if(!result.bills.length&&!result.payments.length){
-          preview.textContent='No saved invoices or payments in these dates. Try a wider range.';return;
+        const snapshot=await invoke('report_data',{from:start,to:end});
+        if(version!==current||!form.isConnected)return;
+        const customers=statementCustomers(snapshot,start,end);
+        const previous=picker.value;
+        picker.replaceChildren(new Option(customers.length?'Select a customer':'No customers in this period',''));
+        for(const c of customers){
+          const detail=c.gstin||[c.address,c.number].filter(Boolean).join(' · ');
+          picker.add(new Option([c.name,detail].filter(Boolean).join(' · '),c.key));
         }
-        const {sums:s,bills,payments,received}=result;
-        preview.innerHTML='<strong>'+bills.length+' invoice'+(bills.length===1?'':'s')+' · '+payments.length+' payment'+(payments.length===1?'':'s')+'</strong>'+
-          [['Taxable value',s.taxable],['Tax and cess',s.tax],['Invoiced',s.total],['Paid on these invoices by end date',s.paid],
-           ['Balance at end date',s.balance],['All receipts in period',received]].map(([key,n])=>
-            '<div><span>'+key+'</span><b>₹'+rupees(n)+'</b></div>').join('');
-        report=result;save.disabled=false;
+        if(customers.some(c=>c.key===previous))picker.value=previous;
+        picker.disabled=!customers.length;
+        raw=snapshot;update();
       }catch(err){
         if(version===current){preview.replaceChildren();message.textContent=text(err.message??err);}
       }
@@ -250,29 +310,30 @@ function summaryPanel(){
     };
   }
   form.oninput=ev=>{if(ev.target.type==='date')review(225);};
+  form.onchange=ev=>{if(['kind','account'].includes(ev.target.name))update();};
   form.onsubmit=async ev=>{
     ev.preventDefault();
     if(!report||state.locked)return;
     if(report.from!==fields.from.value||report.to!==fields.to.value){review();return;}
+    if((fields.kind.value==='statement')!==!!report.customer||
+       (report.customer&&report.customer.key!==picker.value)){update();return;}
     state.locked=true;form.inert=true;
-    const close=q('.paneltop button',businessPanel);
-    close.disabled=true;businessPanel.oncancel=event=>event.preventDefault();
     const original=save.innerHTML;
     save.textContent='Preparing PDF…';message.textContent='';
     try{
       const bytes=await summaryPdf({report,seller,detailed:fields.detailed.checked,generated:today(),fontBytes:await fontBytes()});
-      if(await invoke('export_report',{from:report.from,to:report.to,pdf:asBase64(bytes)})){
-        businessPanel.close();notify('Invoice summary saved.');
+      const customer=report.customer?[report.customer.name,report.customer.gstin||report.customer.number].filter(Boolean).join('-'):null;
+      if(await invoke('export_report',{from:report.from,to:report.to,customer,pdf:asBase64(bytes)})){
+        notify(report.customer?'Customer statement saved.':'Business summary saved.');
       }
     }catch(err){message.textContent=text(err.message??err);}
     finally{
-      state.locked=false;form.inert=false;close.disabled=false;businessPanel.oncancel=null;
-      save.innerHTML=original;
-      if(businessPanel.open)save.focus();
+      state.locked=false;form.inert=false;save.innerHTML=original;save.focus();
     }
   };
   review();
 }
+
 
 function filterInvoices(status) {
   filterBy=status;
@@ -350,7 +411,6 @@ async function uiClick(ev){
     if(button.hasAttribute('aria-current'))return hidePopup();
     await switchBusiness(id,null);
   } else if(cmd==='add')addBusiness();
-  else if(cmd==='summary')summaryPanel();
   else if(cmd==='status')filterInvoices(value);
   else if(cmd==='metric'){
     if(button.dataset.target==='received'){
@@ -547,7 +607,9 @@ function render() {
   hidePopup();
   if(root.querySelector('.shell')?.dataset.view!==state.view)window.scrollTo(0,0);
   if(state.view==='invoices'&&period!=='all'&&!invoicePeriods(state.invoices).has(period))period='all';
-  root.innerHTML = frame({invoices:invoicesView,draft:draftView,customers:customersView,contact:contactView,layout:layoutView,settings:settingsView,services:servicesView,service:serviceView,payments:paymentsView,help:helpView}[state.view]());
+  root.innerHTML = frame({invoices:invoicesView,draft:draftView,customers:customersView,contact:contactView,layout:layoutView,settings:settingsView,services:servicesView,service:serviceView,payments:paymentsView,report:reportView,help:helpView}[state.view]());
+  paintWindowButton();
+  if(state.view==='report')bindReport();
   paintDisplayControls();
   paintColorControls();
   if(state.view==='draft') preview();
@@ -1116,6 +1178,7 @@ async function start() {
       try {await persistDraft();await desktopWindow.destroy();}
       catch(error){notify(`Save the draft before closing. ${error.message??error}`,true);}
     });
+    await connectTitlebar(desktopWindow);
     setInterval(async () => {
       if(state.view!=='invoices' || state.locked || !menu.hidden || businessPanel.open) return;
       const previous=state.invoices;
@@ -1183,18 +1246,52 @@ function serviceView() {
     `<div id="service-form">${section('Service details',`<div class="grid">${[['code','Item code'],['description','Description'],['hsn','HSN / SAC'],['unit','Unit / UQC'],['unitPrice','Unit price (₹)'],['gstRate','Total GST %'],['cessRate','Cess %']].map(([key,label])=>field(key,label,s[key],'text',['unitPrice','gstRate','cessRate'].includes(key)?'inputmode="decimal" maxlength="18"':'maxlength="220"')).join('')}</div>`)}</div>`;
 }
 function newPayment(row) {
-  return {id:crypto.randomUUID(),amount:((row.balance??row.total)/100).toFixed(2),date:today(),method:'Bank transfer',reference:'',note:''};
+  return {id:crypto.randomUUID(),tds:'',amount:((row.balance??row.total)/100).toFixed(2),date:today(),method:'Bank transfer',reference:'',note:''};
 }
 function paymentsView() {
   const row=state.invoices.find(r=>r.id===state.paymentInvoice);
   if(!row)return heading('Payments','This invoice is unavailable.',btn('nav','Back to invoices','', 'data-id="invoices"'));
   const p=state.paymentForm;
-  const cards=[['Invoice total',row.total],['Received',row.paid??0],['Outstanding',row.balance??row.total]];
-  return heading(`Payments · ${e(row.number)}`,`${e(row.buyer)}${row.dueDate?' · Due '+e(displayDate(row.dueDate)):''}`,btn('nav','Back to invoices','','data-id="invoices"'),'Payment records')+
-    `<div class="stats">${cards.map(([label,value])=>`<div class="card stat"><span class="k">${label}</span><strong>${amount(value)}</strong></div>`).join('')}</div>`+
-    section('Record a received payment',`<p class="notice">Check your bank or payment app before recording a payment. A scanned QR by itself does not confirm receipt.</p><div id="payment-form" class="grid">${field('amount','Received amount (₹)',p.amount,'text','inputmode="decimal"')+field('date','Payment date',p.date,'date')+select('method','Payment method',p.method,['UPI','Bank transfer','Cash','Other'].map(v=>[v,v]))+field('reference','Transaction reference',p.reference,'text','maxlength="200"')+field('note','Payment note',p.note,'textarea','maxlength="1000"')}</div>`,btn('record-payment','Record payment','primary',row.balance===0?'disabled':''))+
-    section('Payment history',state.payments.length?`<div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Method</th><th>Reference</th><th>Action</th></tr></thead><tbody>${state.payments.map(p=>`<tr><td>${e(displayDate(p.date))}</td><td class="money">${amount(p.paise)}</td><td>${e(p.method)}</td><td>${e(p.reference)||'—'}</td><td>${btn('delete-payment','Remove','subtle danger',`data-id="${e(p.id)}"`)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">Received payments will appear here.</p>');
+  const cards=[['Invoice total',row.total,'invoice'],['Received',row.paid??0,'wallet'],['Outstanding',row.balance??row.total,'time']];
+  const status=statusLabel(row);
+  const badge=icon(({Issued:'issued',Partial:'partial',Overdue:'overdue',Paid:'paid'})[status]||'time');
+  const info=`<section class="pay-overview">
+    <div class="pay-detail">
+      <div><h1>${e(row.number)}</h1><span class="paymentTag ${e(status)}">${badge}${e(status)}</span></div>
+      <strong>${e(row.buyer)}</strong>
+      <span>${row.dueDate?'Due '+e(shortDay(row.dueDate)):'Issued '+e(shortDay(row.day))}</span>
+    </div>
+    ${cards.map(([label,value,glyph])=>`<div class="pay-stat"><span>${icon(glyph)}${label}</span><strong>${amount(value)}</strong></div>`).join('')}
+    ${waves()}
+  </section>`;
+  const entry=row.balance===0?'':`<section class="card pay-entry">
+    <div class="pay-head"><h2>Record payment</h2><span>Confirm receipt in your bank or payment app first.</span></div>
+    <div id="payment-form">
+      ${field('amount','Amount received (₹)',p.amount,'text','inputmode="decimal"')}
+      ${field('tds','TDS (₹)',p.tds,'text','inputmode="decimal" maxlength="18" aria-describedby="tds-hint" placeholder="Optional"')}
+      ${field('date','Payment date',p.date,'date','max="'+today()+'"')}
+      ${select('method','Payment method',p.method,['UPI','Bank transfer','Cash','Other'].map(v=>[v,v]))}
+      ${field('reference','Transaction reference',p.reference,'text','maxlength="200" placeholder="Reference or UTR"')}
+      ${field('note','Payment note',p.note,'textarea','placeholder="Optional"')}
+    </div>
+    <div class="pay-foot"><small id="tds-hint">${icon('info')}TDS is for reference only. Only the amount received reduces the balance.</small>
+    ${btn('record-payment','Record payment','primary','','check')}</div>
+  </section>`;
+  const history=`<section class="card pay-history">
+    <div class="pay-head"><h2>Payment history</h2><span class="numcount">${state.payments.length}</span>
+      ${btn('nav','Back to invoices','subtle','data-id="invoices"','back')}</div>
+    ${state.payments.length?`<div class="table-wrap"><table aria-label="Payment history">
+     <thead><tr><th>Date</th><th>Method</th><th>Reference</th><th class="money">Received</th><th class="money">TDS</th><th>Action</th></tr></thead>
+     <tbody>${state.payments.map(receipt=>`<tr>
+      <td>${e(shortDay(receipt.date))}</td><td>${e(receipt.method)}</td><td>${e(receipt.reference)||'—'}</td>
+      <td class="money">${amount(receipt.paise)}</td>
+      <td class="money tds-value">${Number.isSafeInteger(receipt.tdsPaise)?amount(receipt.tdsPaise):'—'}</td>
+      <td>${btn('delete-payment','Remove','subtle danger',`data-id="${e(receipt.id)}"`)}</td></tr>`).join('')}</tbody></table></div>`:
+    '<p class="muted">No payments recorded for this invoice.</p>'}
+  </section>`;
+  return info+entry+history;
 }
+
 function helpView() {
   const last=state.info.lastBackup?new Date(state.info.lastBackup).toLocaleString():'Create your first workspace backup';
   return heading('Help & about','Tools to keep Invoicer In ready for your business.','','Invoicer In')+

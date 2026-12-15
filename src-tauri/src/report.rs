@@ -56,7 +56,9 @@ pub fn snapshot(db: &mut Connection, from: &str, to: &str) -> Result<Value> {
             "SELECT p.day, p.amount, i.number, i.day,
                     COALESCE(json_extract(i.data,'$.buyer.name'),''),
                     COALESCE(json_extract(p.data,'$.method'),''),
-                    COALESCE(json_extract(p.data,'$.reference'),'')
+                    COALESCE(json_extract(p.data,'$.reference'),''),
+                    json_extract(i.data,'$.buyer.gstin'), json_extract(i.data,'$.customerId'),
+                    json_extract(i.data,'$.buyer.address'), json_extract(i.data,'$.buyer.address2'), i.id
              FROM payments p JOIN invoices i ON i.id=p.invoice
              WHERE p.day BETWEEN ?1 AND ?2 ORDER BY p.day,i.number,p.rowid"
         ).map_err(error)?;
@@ -69,7 +71,12 @@ pub fn snapshot(db: &mut Connection, from: &str, to: &str) -> Result<Value> {
                 "invoiceDate":row.get::<_,String>(3).map_err(error)?,
                 "buyer":row.get::<_,String>(4).map_err(error)?,
                 "method":row.get::<_,String>(5).map_err(error)?,
-                "reference":row.get::<_,String>(6).map_err(error)?
+                "reference":row.get::<_,String>(6).map_err(error)?,
+                "gstin":row.get::<_,Option<String>>(7).map_err(error)?,
+                "customerId":row.get::<_,Option<String>>(8).map_err(error)?,
+                "address":row.get::<_,Option<String>>(9).map_err(error)?,
+                "address2":row.get::<_,Option<String>>(10).map_err(error)?,
+                "invoiceId":row.get::<_,String>(11).map_err(error)?
             }));
         }
     }
@@ -87,6 +94,7 @@ mod tests {
         let store = Store::open(Path::new(":memory:")).unwrap();
         let mut db = store.lock().unwrap();
         let invoice = json!({"regime":"split","items":[{"quantity":"1","unitPrice":"100","gstRate":"18"}],
+            "buyer":{"name":"A Co","gstin":"GST","address":"Port"},"customerId":"customer-a",
             "payment":{"account":"secret"},"signedQr":"private","seller":{"logo":"large","gstin":"supplier"}});
         for (id, day) in [("A","2025-03-31"),("B","2025-04-01"),("C","2025-04-30"),("D","2025-05-01")] {
             db.execute("INSERT INTO invoices(id,fy,number,day,total,data) VALUES(?1,2025,?1,?2,11800,?3)",
@@ -107,6 +115,10 @@ mod tests {
         assert!(bills[0]["data"].get("signedQr").is_none());
         assert_eq!(report["receipts"].as_array().unwrap().len(),2);
         assert_eq!(report["receipts"][0]["number"],"A");
+        assert_eq!(report["receipts"][0]["customerId"],"customer-a");
+        assert_eq!(report["receipts"][0]["gstin"],"GST");
+        assert_eq!(report["receipts"][0]["address"],"Port");
+        assert_eq!(report["receipts"][0]["invoiceId"],"A");
         let day = snapshot(&mut db, "2025-04-30", "2025-04-30").unwrap();
         assert_eq!(day["invoices"][0]["number"],"C");
         assert_eq!(day["receipts"][0]["number"],"B");

@@ -261,18 +261,26 @@ async fn report_data(data: Data<'_>, from: String, to: String) -> Result<Value> 
 }
 
 #[tauri::command]
-async fn export_report(app: AppHandle, from: String, to: String, pdf: String) -> Result<bool> {
+async fn export_report(app: AppHandle, from: String, to: String, customer: Option<String>, pdf: String) -> Result<bool> {
     tauri::async_runtime::spawn_blocking(move || {
         report::check_range(&from, &to)?;
         if pdf.len() > 45_000_000 {
-            return Err("The summary is too large. Choose a shorter date range.".into());
+            return Err("The report is too large. Choose a shorter date range.".into());
         }
-        let bytes = STANDARD.decode(pdf).map_err(|_| "Invalid summary PDF.")?;
+        let bytes = STANDARD.decode(pdf).map_err(|_| "Invalid report PDF.")?;
         if !bytes.starts_with(b"%PDF-") {
-            return Err("The summary PDF could not be created.".into());
+            return Err("The report PDF could not be created.".into());
         }
+        let prefix = match customer {
+            Some(name) => {
+                let safe = name.split(|c: char| !c.is_alphanumeric())
+                    .filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+                format!("statement-{}", safe.chars().take(64).collect::<String>())
+            }
+            None => "invoice-summary".to_owned(),
+        };
         let Some(path) = app.dialog().file().add_filter("PDF", &["pdf"])
-            .set_file_name(format!("invoice-summary-{from}-to-{to}.pdf"))
+            .set_file_name(format!("{prefix}-{from}-to-{to}.pdf"))
             .blocking_save_file() else { return Ok(false); };
         let path = path.into_path().map_err(|e| e.to_string())?;
         if !path.extension().and_then(|e| e.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("pdf")) {

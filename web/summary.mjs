@@ -91,3 +91,43 @@ export function summarize({invoices,receipts},from,to) {
   return {from,to,sums,bills,payments,methods:[...methods],received,other,open,overdue,late,reverse,lines,
     customers:[...customers.values()].sort((a,b)=>b.sums.total-a.sums.total),codes:[...codes.values()]};
 }
+
+// Work from the saved billing snapshot, including on receipts for older invoices.
+// Avoid a name-only join when unrelated companies have the same display name.
+function account(row) {
+  const party=row.data?.buyer??{...row,name:row.buyer};
+  const clean=value=>String(value??'').trim().replace(/\s+/g,' ');
+  const name=clean(party.name),gstin=clean(party.gstin).toUpperCase();
+  const address=[party.address,party.address2].map(clean).filter(Boolean).join(', ');
+  const id=row.data?.customerId||row.customerId;
+  const key=JSON.stringify(gstin?['gst',gstin]:
+    id?['saved',id,name.toLowerCase()]:
+    name&&address?['billing',name.toLowerCase(),address.toLowerCase()]:
+    ['invoice',row.invoiceId||row.id||row.number]);
+  return {key,name:name||'Unnamed customer',gstin,address,number:row.number};
+}
+
+export function statementCustomers(raw,from,to){
+  checkPeriod(from,to);
+  const accounts=new Map();
+  for(const row of [...raw.invoices,...raw.receipts]){
+    if(row.date<from||row.date>to)continue;
+    const customer=account(row);
+    if(!accounts.has(customer.key))accounts.set(customer.key,customer);
+  }
+  return [...accounts.values()].sort((a,b)=>a.name.localeCompare(b.name));
+}
+
+export function customerStatement(raw,from,to,key){
+  const customer=statementCustomers(raw,from,to).find(c=>c.key===key);
+  if(!customer)throw Error('Choose a customer with activity in this period.');
+  const matches=row=>row.date>=from&&row.date<=to&&account(row).key===key;
+  const report=summarize({
+    invoices:raw.invoices.filter(matches),receipts:raw.receipts.filter(matches)
+  },from,to);
+  const activity=[
+    ...report.bills.map(bill=>({date:bill.date,bill})),
+    ...report.payments.map(payment=>({date:payment.date,payment}))
+  ].sort((a,b)=>a.date.localeCompare(b.date));
+  return {...report,customer,activity};
+}

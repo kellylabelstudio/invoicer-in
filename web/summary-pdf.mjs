@@ -33,7 +33,8 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
   const company=clean(seller.name)||'Business profile';
   const range=date(r.from)+' – '+date(r.to);
   const s=r.sums;
-  pdf.setTitle((sample?'Sample • ':'')+'Invoice summary | '+company+' | '+range);
+  const title=r.customer?'Customer statement':'Invoice summary';
+  pdf.setTitle((sample?'Sample • ':'')+[title,r.customer?.name,company,range].filter(Boolean).join(' | '));
   pdf.setProducer('Invoicer In');
   pdf.setAuthor(company);
   let page,y;
@@ -92,6 +93,9 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
       y=Math.max(y+10,95);
     }
     rect(L,y,A,.8,line);y+=14;
+    if(!first&&r.customer){
+      put(join([title,r.customer.name,r.customer.gstin]),L,y,10,teal,true);y+=22;
+    }
   }
   function section(title,subtitle) {
     put(title,L,y,15,ink,true,'left',A*.54);
@@ -114,48 +118,73 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
     }
   }
   begin(true);
-  put('Invoice summary',L,y,25,ink,true);
-  put('All amounts in INR',R,y+11,9,mid,false,'right');
-  y+=38;
-  put(join([label(r.bills.length,'invoice'),label(r.customers.length,'customer'),
-    label(r.lines,'line item'),label(r.open,'open invoice')]),L,y,10,mid);
-  y+=28;
-  rect(L,y,A,68,navy);
-  metric('INVOICED',s.total,L+14,A/3);
-  metric('PAID BY END DATE',s.paid,L+14+A/3,A/3);
-  metric('BALANCE AT END DATE',s.balance,L+14+2*A/3,A/3);
-  y+=68;
-  const fraction=s.total?s.paid/s.total:0;
-  rect(L,y,A,4,'#CFDEDE');rect(L,y,A*fraction,4,'#0AAB91');y+=15;
-  put(s.total?(100*fraction).toFixed(1)+'% of this period’s invoices paid':'No billed amount in this period',L,y,9.2,teal);
-  put(label(r.late,'overdue invoice')+'   /   '+money(r.overdue),R,y,9.2,mid,false,'right',A/2);
-  y+=38;
-  const half=(A-22)/2,methods=new Map(r.methods);
-  ledger(L,y,half,'Tax breakdown',[
-    ['Taxable value',rupees(s.taxable)],['CGST',rupees(s.cgst)],['SGST',rupees(s.sgst)],
-    ['UTGST',rupees(s.utgst)],['IGST',rupees(s.igst)],['Cess',rupees(s.cess)],
-    ['Total tax and cess',rupees(s.tax),true]
-  ]);
-  ledger(L+half+22,y,half,'Receipts by payment date',[
-    ...['Bank transfer','UPI','Cash','Other'].map(k=>[k,rupees(methods.get(k)||0)]),
-    ['Total received',rupees(r.received),true],['On period invoices',rupees(r.received-r.other)],
-    ['On other invoices',rupees(r.other)]
-  ]);
-  y+=258;
-  section('How to read the totals');
-  const bullets=[
-    'Sales include the latest saved version of every invoice dated within the range, including both dates. Drafts and earlier versions are excluded.',
-    'Paid and balance refer only to those invoices, using payments recorded through '+date(r.to)+'. Overdue means a balance remained after its due date.',
-    'Receipts include all payments dated in this period, even when the invoice was issued outside it. Do not add receipts to sales.',
-    'Tax amounts follow the saved invoice lines. '+(r.reverse?'Invoices marked for reverse charge — '+r.reverse+'.':'No invoices are marked for reverse charge.')+' This report does not calculate tax payable.'
-  ];
-  for(const sentence of bullets){
-    rect(L,y+4,3.5,3.5,teal);
-    for(const part of wrap(sentence,A-15,9)){put(part,L+14,y,9,mid);y+=13;}
-    y+=8;
+  if(r.customer){
+    put(title,L,y,24,ink,true);
+    put('All amounts in INR',R,y+11,9,mid,false,'right');y+=36;
+    put(r.customer.name,L,y,15,teal,true);y+=22;
+    const identity=join([r.customer.gstin&&'GSTIN  '+r.customer.gstin,r.customer.address]);
+    if(identity){put(identity,L,y,9,mid);y+=18;}
+    y+=6;
+    rect(L,y,A,68,navy);
+    metric('INVOICED',s.total,L+14,A/3);
+    metric('INCLUDED TAX AND CESS',s.tax,L+14+A/3,A/3);
+    metric('RECEIVED',r.received,L+14+2*A/3,A/3);
+    y+=81;
+    put('Invoices use the issue date. Receipts use the payment date and can include payments for earlier invoices.',L,y,9,mid);
+    y+=30;
+    const activity=r.activity.map(({date:day,bill:b,payment:p})=>b?
+      {cells:[date(day),b.number,'Invoice',join([b.data.order,b.data.container])||'—',rupees(b.total),''],
+       note:join([b.data.dueDate&&'Due '+date(b.data.dueDate),taxName[b.data.regime],b.data.reverseCharge&&'Reverse charge'])}:
+      {cells:[date(day),p.number,'Payment',join([p.method,p.reference])||'—','',rupees(p.paise)]});
+    table('Account activity',join([label(r.bills.length,'invoice'),label(r.payments.length,'payment')]),[
+      ['Date',79],['Invoice',97],['Activity',60],['Order or reference',126],['Invoiced',84,true],['Received',84,true]
+    ],[...activity,{total:true,cells:['Total','','','',rupees(s.total),rupees(r.received)]}]);
+    if(detailed&&r.lines)drawItems(r,table);
+  }else{
+    put('Invoice summary',L,y,25,ink,true);
+    put('All amounts in INR',R,y+11,9,mid,false,'right');
+    y+=38;
+    put(join([label(r.bills.length,'invoice'),label(r.customers.length,'customer'),
+      label(r.lines,'line item'),label(r.open,'open invoice')]),L,y,10,mid);
+    y+=28;
+    rect(L,y,A,68,navy);
+    metric('INVOICED',s.total,L+14,A/3);
+    metric('PAID BY END DATE',s.paid,L+14+A/3,A/3);
+    metric('BALANCE AT END DATE',s.balance,L+14+2*A/3,A/3);
+    y+=68;
+    const fraction=s.total?s.paid/s.total:0;
+    rect(L,y,A,4,'#CFDEDE');rect(L,y,A*fraction,4,'#0AAB91');y+=15;
+    put(s.total?(100*fraction).toFixed(1)+'% of this period’s invoices paid':'No billed amount in this period',L,y,9.2,teal);
+    put(label(r.late,'overdue invoice')+'   /   '+money(r.overdue),R,y,9.2,mid,false,'right',A/2);
+    y+=38;
+    const half=(A-22)/2,methods=new Map(r.methods);
+    ledger(L,y,half,'Tax breakdown',[
+      ['Taxable value',rupees(s.taxable)],['CGST',rupees(s.cgst)],['SGST',rupees(s.sgst)],
+      ['UTGST',rupees(s.utgst)],['IGST',rupees(s.igst)],['Cess',rupees(s.cess)],
+      ['Total tax and cess',rupees(s.tax),true]
+    ]);
+    ledger(L+half+22,y,half,'Receipts by payment date',[
+      ...['Bank transfer','UPI','Cash','Other'].map(k=>[k,rupees(methods.get(k)||0)]),
+      ['Total received',rupees(r.received),true],['On period invoices',rupees(r.received-r.other)],
+      ['On other invoices',rupees(r.other)]
+    ]);
+    y+=258;
+    section('How to read the totals');
+    const bullets=[
+      'Sales include the latest saved version of every invoice dated within the range, including both dates. Drafts and earlier versions are excluded.',
+      'Paid and balance refer only to those invoices, using payments recorded through '+date(r.to)+'. Overdue means a balance remained after its due date.',
+      'Receipts include all payments dated in this period, even when the invoice was issued outside it. Do not add receipts to sales.',
+      'Tax amounts follow the saved invoice lines. '+(r.reverse?'Invoices marked for reverse charge — '+r.reverse+'.':'No invoices are marked for reverse charge.')+' This report does not calculate tax payable.'
+    ];
+    for(const sentence of bullets){
+      rect(L,y+4,3.5,3.5,teal);
+      for(const part of wrap(sentence,A-15,9)){put(part,L+14,y,9,mid);y+=13;}
+      y+=8;
+    }
+    if(sample)put('Illustrative figures for review only. No customer records are included.',L,y,9,teal);
+    if(y>limit)throw Error('Summary layout exceeds the first page.');
+
   }
-  if(sample)put('Illustrative figures for review only. No customer records are included.',L,y,9,teal);
-  if(y>limit)throw Error('Summary layout exceeds the first page.');
 
   // Table columns use relative widths. Numeric columns stay on one line.
   function table(title,subtitle,cols,rows,{newPage=false,context=false}={}) {
@@ -207,7 +236,7 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
     }
     y+=21;
   }
-  if(detailed)drawDetails(r,table);
+  if(detailed&&!r.customer)drawDetails(r,table);
   const pages=pdf.getPages();
   pages.forEach((p,i)=>{
     page=p;
@@ -218,9 +247,23 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
   return pdf.save();
 }
 
+const cash=(totals,...keys)=>keys.map(k=>rupees(totals[k]));
+function drawItems({bills,sums:s,customer},table) {
+  const items=[];
+  for(const b of bills)for(const {item:i,line:t} of b.items){
+    const rates=join([i.gstRate?i.gstRate+'% GST':'0% GST',(i.cessRate||0)+'% cess']);
+    items.push({cells:[b.number,i.description,i.hsn,join([i.quantity,i.unit]),price(i.unitPrice),price(i.discount),
+      ...cash(t,'taxable','tax','total')],note:join([date(b.date),rates,taxName[b.data.regime],
+      customer&&[b.data.origin,b.data.destination].filter(Boolean).join(' → '),customer&&b.data.container])});
+  }
+  table('Line items','Discounts are deducted before tax',[
+    ['Invoice',103],['Description',112],['HSN / SAC',57],['Qty / unit',53],['Unit price',62,true],
+    ['Discount',56,true],['Taxable',69,true],['Tax + cess',64,true],['Total',70,true]
+  ],[...items,{total:true,cells:['Total','','','','','',...cash(s,'taxable','tax','total')]}],{context:true});
+}
+
 function drawDetails(r,table) {
   const {sums:s,bills,payments}=r;
-  const cash=(totals,...keys)=>keys.map(k=>rupees(totals[k]));
   const sales=t=>cash(t,'taxable','tax','total','paid','balance');
   const taxes=t=>cash(t,'taxable','cgst','sgst','utgst','igst','cess');
   const taxColumns=[['Taxable',84,true],['CGST',58,true],['SGST',58,true],['UTGST',58,true],['IGST',58,true],['Cess',52,true]];
@@ -255,16 +298,7 @@ function drawDetails(r,table) {
           b.data.reverseCharge?'Reverse charge':'',b.data.irn?'IRN '+b.data.irn:''])})),
       {total:true,cells:['Total','',...taxes(s)]}
     ],{context:true});
-    const items=[];
-    for(const b of bills)for(const {item:i,line:t} of b.items){
-      const rates=join([i.gstRate?i.gstRate+'% GST':'0% GST',(i.cessRate||0)+'% cess']);
-      items.push({cells:[b.number,i.description,i.hsn,join([i.quantity,i.unit]),price(i.unitPrice),price(i.discount),
-        ...cash(t,'taxable','tax','total')],note:join([date(b.date),rates,taxName[b.data.regime]])});
-    }
-    table('Line items','Discounts are deducted before tax',[
-      ['Invoice',103],['Description',112],['HSN / SAC',57],['Qty / unit',53],['Unit price',62,true],
-      ['Discount',56,true],['Taxable',69,true],['Tax + cess',64,true],['Total',70,true]
-    ],[...items,{total:true,cells:['Total','','','','','',...cash(s,'taxable','tax','total')]}],{context:true});
+    drawItems(r,table);
     const refs=bills.map(({data:d,number,date:day,buyer})=>{
       const note=join([d.order&&'Order '+d.order,d.orderDate&&date(d.orderDate),d.journey&&'Journey '+d.journey,
         d.insurance&&'Insurance '+d.insurance,d.transactionType,d.ship?.name&&'Ship to '+d.ship.name,

@@ -19,7 +19,7 @@ public static class InvoicerAppearanceCheck {
 $null = [InvoicerAppearanceCheck]::SetProcessDpiAwarenessContext([IntPtr](-4))
 $null = [InvoicerAppearanceCheck]::SetForegroundWindow($WindowHandle)
 $root = [System.Windows.Automation.AutomationElement]::FromHandle($WindowHandle)
-function Activate-InvoicerButton([string] $Name) {
+function Find-InvoicerButton([string] $Name) {
   $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name)
   $button = $null
   for ($attempt = 0; $attempt -lt 30; $attempt++) {
@@ -28,6 +28,10 @@ function Activate-InvoicerButton([string] $Name) {
     Start-Sleep -Milliseconds 500
   }
   if (-not $button) { throw "The accessible $Name button is missing." }
+  return $button
+}
+function Activate-InvoicerButton([string] $Name) {
+  $button = Find-InvoicerButton $Name
   try { $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
   catch { $button.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
 }
@@ -55,12 +59,13 @@ function Save-InvoicerScreenshot([string] $Name) {
   } finally { $graphics.Dispose(); $bitmap.Dispose() }
 }
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-# Native caption, system menu (Close), Minimize and Maximize styles.
-$captionStyles = 0x00CF0000
-if (([InvoicerAppearanceCheck]::WindowStyle($WindowHandle,-16) -band $captionStyles) -ne $captionStyles) {
-  throw 'The Windows title bar or its control buttons are missing.'
-}
-Write-Host 'Native title bar, resize, minimize, maximize and system menu are enabled.'
+# The custom frame must supply accessible controls and react to window state.
+$null = Find-InvoicerButton 'Close Invoicer In'
+$null = Find-InvoicerButton 'Minimize'
+Activate-InvoicerButton 'Maximize'
+Activate-InvoicerButton 'Restore down'
+$null = Find-InvoicerButton 'Maximize'
+Write-Host 'Integrated title bar and window controls passed.'
 Wait-DwmAttribute 38 3
 Write-Host 'Native Desktop Acrylic is active.'
 Save-InvoicerScreenshot 'light-glass.png'
@@ -77,3 +82,6 @@ Wait-DwmAttribute 38 3
 Activate-InvoicerButton 'Light'
 Wait-DwmAttribute 20 0
 Write-Host 'Glass, Performance and theme controls passed through Windows accessibility.'
+Activate-InvoicerButton 'Report'
+$null = Find-InvoicerButton 'Save PDF'
+Save-InvoicerScreenshot 'report.png'

@@ -614,6 +614,23 @@ pub fn save_payment(db: &mut Connection, invoice: &str, mut value: Value) -> Res
     value["invoice"] = json!(invoice);
     value["amount"] = json!(amount.normalize().to_string());
     value["paise"] = json!(paise);
+    // TDS is receipt metadata. Only cash received goes into payments.amount.
+    let tds = field(&value, "tds").trim().to_owned();
+    let fields = value.as_object_mut().ok_or("Invalid payment.")?;
+    fields.remove("tdsPaise");
+    fields.remove("tds");
+    if !tds.is_empty() {
+        let invalid = "Enter a non-negative TDS amount with up to two decimal places.";
+        if !tds.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            return Err(invalid.into());
+        }
+        let withholding = Decimal::from_str_exact(&tds).map_err(|_| invalid)?;
+        if withholding.scale() > 2 || withholding > Decimal::from(1_000_000_000_000_i64) {
+            return Err(invalid.into());
+        }
+        let reference = (withholding * Decimal::from(100)).to_i64().ok_or(invalid)?;
+        value["tdsPaise"] = json!(reference);
+    }
     let tx = db.transaction().map_err(error)?;
     let existing: Option<String> = tx
         .query_row(
@@ -836,6 +853,25 @@ mod tests {
 #[cfg(test)]
 mod workflow_tests {
     use super::*;
+    #[test]
+    fn tds_is_optional_reference_only() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let mut db = store.lock().unwrap();
+        let id = sample_invoice(&mut db);
+        let mut payment = json!({"id":Uuid::new_v4().to_string(),"method":"UPI",
+            "amount":"116","date":"2020-01-01","tdsPaise":999});
+        for bad in ["-1", "0.009", "bad", "1e5"] {
+            payment["tds"] = json!(bad);
+            assert!(save_payment(&mut db, &id, payment.clone()).is_err());
+        }
+        payment["tds"] = json!("2.00");
+        save_payment(&mut db, &id, payment).unwrap();
+        let row = &invoices(&db).unwrap()[0];
+        assert_eq!((row.paid, row.balance), (11600, 200));
+        assert_ne!(row.payment_status, "Paid");
+        assert_eq!(payments(&db, &id).unwrap()[0]["tdsPaise"], 200);
+    }
+
     fn sample_invoice(db: &mut Connection) -> String {
         let seller = json!({"name":"Demo","address":"Demo road","gstin":"27ABCDE1234F1Z5"});
         set_settings(

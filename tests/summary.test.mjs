@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
-import {checkPeriod,presetDates,rupees,summarize} from '../web/summary.mjs';
+import {checkPeriod,statementCustomers,customerStatement,presetDates,rupees,summarize} from '../web/summary.mjs';
 import {summaryPdf} from '../web/summary-pdf.mjs';
 
 const from='2026-03-31',to='2026-04-01';
@@ -89,4 +89,63 @@ test('long invoice numbers stay together across tables and do not repeat in over
   await summaryPdf({report,generated:to,fontBytes,pdfLib:recordingLib,fontkit:require('@pdf-lib/fontkit')});
   assert.equal(labels.filter(text=>text===b.number).length,5);
   assert.equal(report.sums.total,b.total);
+});
+
+test('statement scopes identical names by account, filters dates independently and rejects missing choices',()=>{
+  const first=bill(from),second=bill(to);
+  second.data.buyer.gstin='DIFFERENT';
+  second.number='Private';
+  const raw={invoices:[first,second,bill('2026-04-02')],receipts:[
+    {...receipts[0],number:'OLDER',buyer:'Example customer',gstin:' TEST ',tdsPaise:200},
+    {...receipts[1],number:'Private',buyer:'Example customer',gstin:'DIFFERENT'},
+    {...receipts[2],number:'LATER',buyer:'Example customer',gstin:'TEST'}
+  ]};
+  const options=statementCustomers(raw,from,to);
+  assert.equal(options.length,2);
+  const key=options.find(c=>c.gstin==='TEST').key;
+  const r=customerStatement(raw,from,to,key);
+  assert.equal(r.sums.total,11901);
+  assert.equal(r.received,5000);
+  assert.deepEqual(r.activity.map(a=>(a.bill||a.payment).number),['INV-0001','OLDER']);
+  assert.throws(()=>customerStatement(raw,from,to,''));
+  assert.throws(()=>customerStatement(raw,to,to,key));
+});
+test('payment-only period preserves separate unregistered customer identities',async()=>{
+  const raw={invoices:[],receipts:['A','B',null,null].map((customerId,i)=>({
+    ...receipts[0],buyer:'Example Ltd',customerId,address:'Address '+i,number:'OLD-'+i,reference:'receipt-'+i
+  }))};
+  const options=statementCustomers(raw,from,to);
+  assert.equal(options.length,4);
+  const report=customerStatement(raw,from,to,options[0].key);
+  assert.equal(report.received,5000);
+  assert.equal(report.sums.total,0);
+  const require=createRequire(import.meta.url),pdfLib=require('pdf-lib');
+  const fontBytes=await readFile(new URL('../web/assets/DejaVuSans.ttf',import.meta.url));
+  const pdf=await pdfLib.PDFDocument.load(await summaryPdf({report,generated:to,fontBytes,pdfLib,fontkit:require('@pdf-lib/fontkit')}));
+  assert.equal(pdf.getPageCount(),1);
+  assert.match(pdf.getTitle(),/Customer statement \| Example Ltd/);
+});
+test('detailed customer PDF draws only selected activity, without private notes or unrelated payments',async()=>{
+  const b=bill(from),other=bill(to);
+  b.data.notes='PRIVATE';other.data.buyer.gstin='DIFFERENT';other.number='UNRELATED';
+  const raw={invoices:[b,other],receipts:[
+    {...receipts[0],number:'OLD-001',gstin:'TEST',reference:'RECEIVED'},
+    {...receipts[1],number:'UNRELATED',gstin:'DIFFERENT',reference:'PRIVATE'}]};
+  const key=statementCustomers(raw,from,to).find(c=>c.gstin==='TEST').key;
+  const report=customerStatement(raw,from,to,key);
+  const require=createRequire(import.meta.url),pdfLib=require('pdf-lib');
+  const fontBytes=await readFile(new URL('../web/assets/DejaVuSans.ttf',import.meta.url));
+  const labels=[];
+  const recordingLib={...pdfLib,PDFDocument:{async create(){
+    const pdf=await pdfLib.PDFDocument.create(),add=pdf.addPage.bind(pdf);
+    pdf.addPage=size=>{
+      const page=add(size),draw=page.drawText.bind(page);
+      page.drawText=(str,options)=>{labels.push(str);draw(str,options);};
+      return page;
+    };
+    return pdf;
+  }}};
+  await summaryPdf({report,generated:to,fontBytes,pdfLib:recordingLib,fontkit:require('@pdf-lib/fontkit')});
+  for(const term of ['Customer statement','OLD-001','RECEIVED','Freight'])assert.ok(labels.join(' ').includes(term),term);
+  assert.doesNotMatch(labels.join(' '),/PRIVATE|UNRELATED/);
 });
