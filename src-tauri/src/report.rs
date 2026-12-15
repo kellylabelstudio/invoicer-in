@@ -1,0 +1,118 @@
+// One consistent snapshot from the active business. The report never needs the
+// original PDFs, QR payloads, bank details or per-invoice copies of the logo.
+use crate::invoice::{date, quote, Result};
+use crate::store::error;
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+
+pub fn check_range(from: &str, to: &str) -> Result<()> {
+    let a = date(from)?;
+    let b = date(to)?;
+    if a > b || from.len() != 10 || to.len() != 10 || a.to_string() != from || b.to_string() != to {
+        return Err("Choose a valid start and end date in order.".into());
+    }
+    Ok(())
+}
+
+pub fn snapshot(db: &mut Connection, from: &str, to: &str) -> Result<Value> {
+    check_range(from, to)?;
+    let tx = db.transaction().map_err(error)?;
+    let mut invoices = Vec::new();
+    let mut receipts = Vec::new();
+    {
+        let mut stmt = tx.prepare(
+            "SELECT i.id, i.number, i.day, i.total,
+                    json_remove(i.data, '$.seller', '$.payment', '$.signedQr', '$.template'),
+                    COALESCE((SELECT SUM(p.amount) FROM payments p
+                              WHERE p.invoice=i.id AND p.day<=?2),0),
+                    (SELECT COUNT(*) FROM invoice_revisions r WHERE r.invoice=i.id),
+                    i.legacy, json_extract(i.data,'$.seller.gstin')
+             FROM invoices i WHERE i.day BETWEEN ?1 AND ?2 ORDER BY i.day, i.number"
+        ).map_err(error)?;
+        let mut rows = stmt.query(params![from,to]).map_err(error)?;
+        while let Some(row) = rows.next().map_err(error)? {
+            let number: String = row.get(1).map_err(error)?;
+            let total: i64 = row.get(3).map_err(error)?;
+            let raw: String = row.get(4).map_err(error)?;
+            let data: Value = serde_json::from_str(&raw).map_err(|_| format!("Cannot read {number}."))?;
+            let amounts = quote(&data).map_err(|msg| format!("{number} — {msg}"))?;
+            if amounts.totals.total != total || amounts.lines.is_empty() {
+                return Err(format!("Review {number}. Its line totals do not match the register."));
+            }
+            invoices.push(json!({
+                "id":row.get::<_,String>(0).map_err(error)?, "number":number,
+                "date":row.get::<_,String>(2).map_err(error)?, "total":total,
+                "data":data, "quote":amounts, "paid":row.get::<_,i64>(5).map_err(error)?,
+                "revision":row.get::<_,i64>(6).map_err(error)?,
+                "legacy":row.get::<_,bool>(7).map_err(error)?,
+                "supplierGstin":row.get::<_,Option<String>>(8).map_err(error)?
+            }));
+        }
+    }
+    // The payment date is independent of the invoice date. For example,
+    // November freight paid for in December belongs in December receipts.
+    {
+        let mut stmt = tx.prepare(
+            "SELECT p.day, p.amount, i.number, i.day,
+                    COALESCE(json_extract(i.data,'$.buyer.name'),''),
+                    COALESCE(json_extract(p.data,'$.method'),''),
+                    COALESCE(json_extract(p.data,'$.reference'),'')
+             FROM payments p JOIN invoices i ON i.id=p.invoice
+             WHERE p.day BETWEEN ?1 AND ?2 ORDER BY p.day,i.number,p.rowid"
+        ).map_err(error)?;
+        let mut rows = stmt.query(params![from,to]).map_err(error)?;
+        while let Some(row) = rows.next().map_err(error)? {
+            receipts.push(json!({
+                "date":row.get::<_,String>(0).map_err(error)?,
+                "paise":row.get::<_,i64>(1).map_err(error)?,
+                "number":row.get::<_,String>(2).map_err(error)?,
+                "invoiceDate":row.get::<_,String>(3).map_err(error)?,
+                "buyer":row.get::<_,String>(4).map_err(error)?,
+                "method":row.get::<_,String>(5).map_err(error)?,
+                "reference":row.get::<_,String>(6).map_err(error)?
+            }));
+        }
+    }
+    tx.commit().map_err(error)?;
+    Ok(json!({"invoices":invoices,"receipts":receipts}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+    use std::path::Path;
+    #[test]
+    fn report_separates_dates_and_excludes_late_payments_and_drafts() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let mut db = store.lock().unwrap();
+        let invoice = json!({"regime":"split","items":[{"quantity":"1","unitPrice":"100","gstRate":"18"}],
+            "payment":{"account":"secret"},"signedQr":"private","seller":{"logo":"large","gstin":"supplier"}});
+        for (id, day) in [("A","2025-03-31"),("B","2025-04-01"),("C","2025-04-30"),("D","2025-05-01")] {
+            db.execute("INSERT INTO invoices(id,fy,number,day,total,data) VALUES(?1,2025,?1,?2,11800,?3)",
+                params![id,day,invoice.to_string()]).unwrap();
+        }
+        db.execute_batch("INSERT INTO draft VALUES(1,'{}');
+            INSERT INTO payments VALUES('1','A',800,'2025-04-01','{}');
+            INSERT INTO payments VALUES('2','B',900,'2025-04-30','{}');
+            INSERT INTO payments VALUES('3','B',500,'2025-05-01','{}');").unwrap();
+        let report = snapshot(&mut db, "2025-04-01", "2025-04-30").unwrap();
+        let bills = report["invoices"].as_array().unwrap();
+        assert_eq!(bills.len(),2);
+        assert_eq!(bills[0]["paid"],900);
+        assert_eq!(bills[0]["quote"]["totals"]["cgst"],900);
+        assert_eq!(bills[0]["supplierGstin"],"supplier");
+        assert!(bills[0]["data"].get("payment").is_none());
+        assert!(bills[0]["data"].get("seller").is_none());
+        assert!(bills[0]["data"].get("signedQr").is_none());
+        assert_eq!(report["receipts"].as_array().unwrap().len(),2);
+        assert_eq!(report["receipts"][0]["number"],"A");
+        let day = snapshot(&mut db, "2025-04-30", "2025-04-30").unwrap();
+        assert_eq!(day["invoices"][0]["number"],"C");
+        assert_eq!(day["receipts"][0]["number"],"B");
+        assert!(snapshot(&mut db,"2025-02-29","2025-04-01").is_err());
+        assert!(snapshot(&mut db,"2025-04-02","2025-04-01").is_err());
+        db.execute("UPDATE invoices SET total=12000 WHERE id='C'",[]).unwrap();
+        assert!(snapshot(&mut db,"2025-04-30","2025-04-30").is_err());
+    }
+}

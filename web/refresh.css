@@ -257,3 +257,32 @@
   :root[data-visual-mode] .shell .sidebar,:root[data-visual-mode] .workspace .card,:root[data-visual-mode] .workspace .editor-command,:root .numbers .metric{backdrop-filter:none;background:var(--surface);color:var(--text);border-color:var(--border)}
   .waves{display:none}.billed .mlabel,.billed .mlabel svg,.billed .mfooter{color:var(--text)}
 }
+
+/* Date-range PDF report */
+:root .regtop .report-button{background:var(--tint);color:var(--accent-ink);border-color:transparent;white-space:nowrap}
+:root .regtop .report-button:hover{border-color:currentColor}
+#businessPanel:has(#summary-form){max-width:475px;max-height:95dvh}
+#businessPanel #summary-form{margin-top:16px;gap:13px}
+.report-profile,.report-shortcuts,.report-detail,#report-preview>div{display:flex;align-items:center;gap:11px;min-width:0}
+.report-profile{overflow-wrap:anywhere}
+.report-profile img{width:56px;height:46px;object-fit:contain;background:white;border-radius:7px;padding:2px}
+#summary-form small{display:block;color:var(--muted);font-size:12px;line-height:1.5}
+#summary-form .report-shortcuts{gap:6px;flex-wrap:wrap}
+#summary-form .report-shortcuts button{font-size:12px;min-height:30px;padding:5px 10px;background:var(--surface-raised);border:1px solid var(--border)}
+#summary-form .report-shortcuts button:hover{border-color:var(--accent)}
+.report-period{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+.report-period input{min-width:0;width:100%;font:inherit}
+#report-preview{background:var(--surface-raised);border-radius:13px;padding:15px;color:var(--muted);font-size:12px;line-height:1.85}
+#report-preview>strong{display:block;font-size:14px;margin-bottom:4px}
+#report-preview>div{justify-content:space-between;flex-wrap:wrap;gap:0 6px}
+#report-preview>div:nth-of-type(3){border-top:1px solid var(--border);margin-top:3px;padding-top:3px}
+#report-preview>div:nth-of-type(3) b{color:var(--accent-ink);font-size:14px}
+#report-preview:empty,#report-message:empty{display:none}
+#report-message{color:var(--hot);font-size:13px}
+.report-detail{align-items:flex-start;font-size:13px;cursor:pointer}
+#summary-form .report-detail input{width:16px;min-height:16px;height:16px;accent-color:var(--accent);margin:2px 0;flex:none}
+#summary-form button[type=submit]{position:sticky;bottom:0;justify-content:center}
+@media(max-width:1120px){:root .regtop .export{font-size:0;gap:0;padding-inline:9px}}
+@media(max-width:835px){.regtop{display:block}.regtop .query{margin-top:10px}.regtop .search{flex:1}}
+@media(max-width:460px){.report-period{grid-template-columns:1fr}.regtop .query{flex-wrap:wrap}.regtop .query .search{flex-basis:100%}}
+:root[data-theme=dark] .brand img{content:url('./assets/app-icon-dark.svg')}

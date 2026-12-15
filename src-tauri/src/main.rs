@@ -6,6 +6,7 @@ mod drive;
 mod invoice;
 mod store;
 mod profiles;
+mod report;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::Local;
@@ -249,6 +250,37 @@ async fn export_invoice(app: AppHandle, data: Data<'_>, id: String, revision: Op
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn report_data(data: Data<'_>, from: String, to: String) -> Result<Value> {
+    let data = Arc::clone(data.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        report::snapshot(&mut *data.lock()?, &from, &to)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn export_report(app: AppHandle, from: String, to: String, pdf: String) -> Result<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        report::check_range(&from, &to)?;
+        if pdf.len() > 45_000_000 {
+            return Err("The summary is too large. Choose a shorter date range.".into());
+        }
+        let bytes = STANDARD.decode(pdf).map_err(|_| "Invalid summary PDF.")?;
+        if !bytes.starts_with(b"%PDF-") {
+            return Err("The summary PDF could not be created.".into());
+        }
+        let Some(path) = app.dialog().file().add_filter("PDF", &["pdf"])
+            .set_file_name(format!("invoice-summary-{from}-to-{to}.pdf"))
+            .blocking_save_file() else { return Ok(false); };
+        let path = path.into_path().map_err(|e| e.to_string())?;
+        if !path.extension().and_then(|e| e.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("pdf")) {
+            return Err("Choose a file name ending in .pdf.".into());
+        }
+        fs::write(path, bytes).map_err(|e| e.to_string())?;
+        Ok(true)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -575,6 +607,8 @@ fn main() {
             delete_customer,
             export_invoice,
             export_register,
+            report_data,
+            export_report,
             import_legacy,
             backup,
             drive_status,

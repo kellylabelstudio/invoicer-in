@@ -1,0 +1,93 @@
+// All money in this module is integer paise. The desktop invoice engine owns
+// GST rounding and returns its exact per-line results from the saved snapshot.
+export function checkPeriod(from,to) {
+  for(const date of [from,to]) {
+    if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date) || date.startsWith('0000') ||
+        !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date)
+      throw Error('Choose a valid start and end date.');
+  }
+  if(from>to)throw Error('The end date must be on or after the start date.');
+}
+
+export function presetDates(period,today) {
+  const year=Number(today.slice(0,4)), month=Number(today.slice(5,7));
+  const day=d=>d.toISOString().slice(0,10);
+  if(period==='fy')return [String(year-(month<4?1:0))+'-04-01',today];
+  if(period==='week')return [day(new Date(Date.parse(today)-6*86400000)),today];
+  if(period==='last')return [day(new Date(Date.UTC(year,month-2,1))),day(new Date(Date.UTC(year,month-1,0)))];
+  if(/^\d{4}-\d{2}$/.test(period))
+    return [period+'-01',day(new Date(Date.UTC(+period.slice(0,4),+period.slice(5),0)))];
+  return [today.slice(0,7)+'-01',today];
+}
+
+export function rupees(paise) {
+  const cash=String(paise).padStart(3,'0');
+  return Number(cash.slice(0,-2)).toLocaleString('en-IN')+'.'+cash.slice(-2);
+}
+
+function money(value) {
+  if(!Number.isSafeInteger(value)||value<0)throw Error('Check the recorded amounts or choose a shorter period.');
+  return value;
+}
+
+const totals=()=>({taxable:0,cgst:0,sgst:0,utgst:0,igst:0,cess:0,tax:0,total:0,paid:0,balance:0});
+const add=(sum,line)=>{
+  for(const key in sum)sum[key]=money(sum[key]+money(line[key]??0));
+};
+function split(line,regime) {
+  const {taxable,cgst,sgst,igst,cess,total}=line;
+  const tax=money(cgst)+money(sgst)+money(igst)+money(cess);
+  if(money(taxable)+tax!==money(total))throw Error('The tax breakdown does not match the saved amount.');
+  return {taxable,cgst,sgst:regime==='utgst'?0:sgst,utgst:regime==='utgst'?sgst:0,igst,cess,tax,total};
+}
+function group(rows,key,info,amounts) {
+  if(!rows.has(key))rows.set(key,{...info,count:0,sums:totals()});
+  const row=rows.get(key);
+  row.count++;
+  add(row.sums,amounts);
+}
+
+export function summarize({invoices,receipts},from,to) {
+  checkPeriod(from,to);
+  const customers=new Map(), codes=new Map(), sums=totals(), methods=new Map();
+  const bills=[], payments=[];
+  let received=0,other=0,overdue=0,open=0,late=0,reverse=0,lines=0;
+  for(const row of invoices) {
+    if(row.date<from||row.date>to)continue;
+    const {data:d,quote,number,date,paid,total}=row;
+    const amounts=split(quote.totals,d.regime);
+    const balance=money(total-money(paid));
+    const pastDue=!!(balance&&d.dueDate&&d.dueDate<to);
+    if(balance)open++;
+    if(pastDue){overdue+=balance;late++;}
+    if(d.reverseCharge)reverse++;
+    const buyer=d.buyer?.name||'Unnamed customer',gstin=d.buyer?.gstin||'';
+    const check=totals();
+    if(!d.items?.length||d.items.length!==quote.lines.length)throw Error('Review line items for '+number+'.');
+    const items=d.items.map((item,index)=>{
+      const line=split(quote.lines[index],d.regime);
+      const code=item.hsn||'—', gst=Number(item.gstRate||0), cess=Number(item.cessRate||0);
+      const key=JSON.stringify([code,gst,cess,d.regime,!!d.reverseCharge]);
+      group(codes,key,{code,gst,cess,regime:d.regime,reverse:!!d.reverseCharge},line);
+      add(check,line);lines++;
+      return {item,line};
+    });
+    if(total!==amounts.total||Object.keys(amounts).some(k=>amounts[k]!==check[k]))
+      throw Error('Review the saved totals for '+number+'.');
+    amounts.paid=paid;amounts.balance=balance;
+    add(sums,amounts);
+    group(customers,JSON.stringify([buyer,gstin]),{buyer,gstin},amounts);
+    bills.push({...row,buyer,gstin,items,sums:amounts,
+      status:!balance?'Paid':pastDue?'Overdue':paid?'Partial':'Unpaid'});
+  }
+  for(const p of receipts) {
+    if(p.date<from||p.date>to)continue;
+    const value=money(p.paise),method=p.method||'Other';
+    received=money(received+value);
+    if(p.invoiceDate<from||p.invoiceDate>to)other+=value;
+    methods.set(method,(methods.get(method)||0)+value);
+    payments.push(p);
+  }
+  return {from,to,sums,bills,payments,methods:[...methods],received,other,open,overdue,late,reverse,lines,
+    customers:[...customers.values()].sort((a,b)=>b.sums.total-a.sums.total),codes:[...codes.values()]};
+}

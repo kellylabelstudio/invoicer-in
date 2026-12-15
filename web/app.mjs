@@ -1,3 +1,5 @@
+import {checkPeriod,presetDates,rupees,summarize} from './summary.mjs';
+import {summaryPdf} from './summary-pdf.mjs';
 import { inPeriod, invoicePeriods, registerRows, shortDay, statusLabel, numberProblem } from './register.mjs';
 import { amount, checkTemplate, clone, csvRegister, defaultTemplate, displayDate, documentPages, escapeHtml as e,
   freightTemplate, makePdf, paymentQrPayload, qrPayload, resizePaper, templateSections, toSvg, validLogo } from './document.mjs';
@@ -152,7 +154,7 @@ function invoicesView(){
  metric('overdue','Overdue','flag',currency(sum(late)),late.length+' past due');
  const tabs=['All','Issued','Partial','Overdue','Paid'];
  if(filterBy==='Outstanding')tabs.splice(1,0,'Outstanding');
- return setupChecklist()+'<div class="numbers">'+metrics+'</div><section class="card register-card"><div class="regtop"><div class="regname"><h2>Invoice register</h2><span class="numcount">'+count+'</span></div><div class="query">'+searchBox('invoiceSearch',state.filter,innerWidth<1000?'Search invoices':'Search invoices or customers')+btn('register','Export CSV','export','','load')+act('regmenu','','dots','quietbtn','aria-label="Register options"')+'</div></div><div class="tabrow"><nav class="tabs">'+tabs.map(id=>act('status',(id==='All'?'All invoices':id)+(id==='Overdue'?' <span class="redcount">'+late.length+'</span>':''),'','filterbutton','data-value="'+id+'" aria-pressed="'+(id===filterBy)+'"')).join('')+'</nav><button class="hint" data-action="nav" data-id="customers">'+icon('people')+state.customers.length+' saved customer'+(state.customers.length===1?'':'s')+'</button></div><div id="invoice-rows">'+invoiceRows()+'</div></section>';
+ return setupChecklist()+'<div class="numbers">'+metrics+'</div><section class="card register-card"><div class="regtop"><div class="regname"><h2>Invoice register</h2><span class="numcount">'+count+'</span></div><div class="query">'+searchBox('invoiceSearch',state.filter,innerWidth<1000?'Search invoices':'Search invoices or customers')+act('summary','Summary PDF','invoice','report-button','aria-haspopup="dialog"')+btn('register','Export CSV','export','title="Export CSV" aria-label="Export CSV"','load')+act('regmenu','','dots','quietbtn','aria-label="Register options"')+'</div></div><div class="tabrow"><nav class="tabs">'+tabs.map(id=>act('status',(id==='All'?'All invoices':id)+(id==='Overdue'?' <span class="redcount">'+late.length+'</span>':''),'','filterbutton','data-value="'+id+'" aria-pressed="'+(id===filterBy)+'"')).join('')+'</nav><button class="hint" data-action="nav" data-id="customers">'+icon('people')+state.customers.length+' saved customer'+(state.customers.length===1?'':'s')+'</button></div><div id="invoice-rows">'+invoiceRows()+'</div></section>';
 }
 function invoiceRows(){
   const rows=filteredInvoices();
@@ -196,6 +198,82 @@ function panel(title,html){
   businessPanel.innerHTML='<div class="paneltop"><h2 id="panel-title">'+e(title)+'</h2>'+act('close','','close','quietbtn','aria-label="Close"')+'</div>'+html;
   businessPanel.showModal();
 }
+function summaryPanel(){
+  const now=today();
+  const seller=state.settings.seller??{};
+  const [from,to]=presetDates(period,now);
+  panel('Invoice summary',`<form id="summary-form">
+    <div class="report-profile">${validLogo(seller.logo)?'<img alt="" src="'+seller.logo+'">':''}<div><strong>${e(currentBook().name)}</strong>
+      <small>${validLogo(seller.logo)?e(seller.gstin||'Supplier logo included'):'Add a logo in Settings → Supplier profile.'}</small></div></div>
+    <div class="report-shortcuts">${[['month','This month'],['last','Last month'],['fy','FY to date']].map(([v,label])=>
+      '<button type="button" class="subtle" data-preset="'+v+'">'+label+'</button>').join('')}</div>
+    <div class="report-period">${field('from','From',from,'date','required')+field('to','To',to,'date','required')}</div>
+    <small>Includes both dates and all customers, regardless of register filters. Drafts are excluded.</small>
+    <div id="report-preview" aria-live="polite"></div>
+    <label class="report-detail"><input type="checkbox" name="detailed" checked><span><b>Include detailed tables</b><small>Customers, taxes, invoices, line items, shipments, notes and payment references. Uncheck for a one-page overview.</small></span></label>
+    <div id="report-message" role="alert"></div>
+    <button class="primary" type="submit" disabled>${icon('load')}Save PDF</button>
+  </form>`);
+  const form=q('#summary-form'),fields=form.elements,preview=q('#report-preview'),message=q('#report-message');
+  const save=q('[type=submit]',form);
+  let report=null,version=0,timer;
+  function review(delay=0){
+    const current=++version,start=fields.from.value,end=fields.to.value;
+    clearTimeout(timer);
+    save.disabled=true;report=null;message.textContent='';preview.replaceChildren();
+    try{checkPeriod(start,end);}catch(err){message.textContent=err.message;return;}
+    preview.textContent='Checking invoices…';
+    timer=setTimeout(async()=>{
+      if(!form.isConnected||!businessPanel.open)return;
+      try{
+        const raw=await invoke('report_data',{from:start,to:end});
+        if(version!==current||!form.isConnected||!businessPanel.open)return;
+        const result=summarize(raw,start,end);
+        if(!result.bills.length&&!result.payments.length){
+          preview.textContent='No saved invoices or payments in these dates. Try a wider range.';return;
+        }
+        const {sums:s,bills,payments,received}=result;
+        preview.innerHTML='<strong>'+bills.length+' invoice'+(bills.length===1?'':'s')+' · '+payments.length+' payment'+(payments.length===1?'':'s')+'</strong>'+
+          [['Taxable value',s.taxable],['Tax and cess',s.tax],['Invoiced',s.total],['Paid on these invoices by end date',s.paid],
+           ['Balance at end date',s.balance],['All receipts in period',received]].map(([key,n])=>
+            '<div><span>'+key+'</span><b>₹'+rupees(n)+'</b></div>').join('');
+        report=result;save.disabled=false;
+      }catch(err){
+        if(version===current){preview.replaceChildren();message.textContent=text(err.message??err);}
+      }
+    },delay);
+  }
+  for(const button of form.querySelectorAll('[data-preset]')){
+    button.onclick=()=>{
+      [fields.from.value,fields.to.value]=presetDates(button.dataset.preset,now);
+      review();
+    };
+  }
+  form.oninput=ev=>{if(ev.target.type==='date')review(225);};
+  form.onsubmit=async ev=>{
+    ev.preventDefault();
+    if(!report||state.locked)return;
+    if(report.from!==fields.from.value||report.to!==fields.to.value){review();return;}
+    state.locked=true;form.inert=true;
+    const close=q('.paneltop button',businessPanel);
+    close.disabled=true;businessPanel.oncancel=event=>event.preventDefault();
+    const original=save.innerHTML;
+    save.textContent='Preparing PDF…';message.textContent='';
+    try{
+      const bytes=await summaryPdf({report,seller,detailed:fields.detailed.checked,generated:today(),fontBytes:await fontBytes()});
+      if(await invoke('export_report',{from:report.from,to:report.to,pdf:asBase64(bytes)})){
+        businessPanel.close();notify('Invoice summary saved.');
+      }
+    }catch(err){message.textContent=text(err.message??err);}
+    finally{
+      state.locked=false;form.inert=false;close.disabled=false;businessPanel.oncancel=null;
+      save.innerHTML=original;
+      if(businessPanel.open)save.focus();
+    }
+  };
+  review();
+}
+
 function filterInvoices(status) {
   filterBy=status;
   render();
@@ -272,6 +350,7 @@ async function uiClick(ev){
     if(button.hasAttribute('aria-current'))return hidePopup();
     await switchBusiness(id,null);
   } else if(cmd==='add')addBusiness();
+  else if(cmd==='summary')summaryPanel();
   else if(cmd==='status')filterInvoices(value);
   else if(cmd==='metric'){
     if(button.dataset.target==='received'){
