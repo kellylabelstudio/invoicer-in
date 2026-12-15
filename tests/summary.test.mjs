@@ -68,3 +68,25 @@ test('offline one-page PDF and detailed multipage PDF handle long references and
   assert.match(full.getTitle(),/Invoice summary/);
   await assert.rejects(summaryPdf({...options,seller:{logo:'bad'}}),/logo/);
 });
+test('long invoice numbers stay together across tables and do not repeat in overview totals',async()=>{
+  const require=createRequire(import.meta.url),pdfLib=require('pdf-lib');
+  const fontBytes=await readFile(new URL('../web/assets/DejaVuSans.ttf',import.meta.url));
+  const b=bill(from);
+  b.number='SSKT-TEST/000011';
+  b.data.journey='J-01';
+  const report=summarize({invoices:[b],receipts:[{...receipts[1],number:b.number}]},from,to);
+  const labels=[];
+  const recordingLib={...pdfLib,PDFDocument:{async create(){
+    const pdf=await pdfLib.PDFDocument.create();
+    const add=pdf.addPage.bind(pdf);
+    pdf.addPage=size=>{
+      const page=add(size),draw=page.drawText.bind(page);
+      page.drawText=(str,options)=>{labels.push(str);draw(str,options);};
+      return page;
+    };
+    return pdf;
+  }}};
+  await summaryPdf({report,generated:to,fontBytes,pdfLib:recordingLib,fontkit:require('@pdf-lib/fontkit')});
+  assert.equal(labels.filter(text=>text===b.number).length,5);
+  assert.equal(report.sums.total,b.total);
+});

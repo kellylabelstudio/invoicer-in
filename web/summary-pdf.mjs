@@ -94,8 +94,8 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
     rect(L,y,A,.8,line);y+=14;
   }
   function section(title,subtitle) {
-    put(title,L,y,15,ink,true);
-    if(subtitle)put(subtitle,R,y+5,8.3,mid,false,'right',A-200);
+    put(title,L,y,15,ink,true,'left',A*.54);
+    if(subtitle)put(subtitle,R,y+5,8.3,mid,false,'right',A*.44);
     y+=26;
   }
   function metric(title,value,x,w) {
@@ -177,7 +177,9 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
     for(let index=0;index<rows.length;index++){
       const row=rows[index];
       const note=row.note?wrap(row.note,A-12,8.1):[];
-      const cells=cols.map(([,span,right],i)=>right?[row.cells[i]]:wrap(row.cells[i],span*unit-10,8.2));
+      // Keep invoice IDs searchable as a single string in every table.
+      const cells=cols.map(([key,span,right],i)=>
+        right||key==='Invoice'?[row.cells[i]]:wrap(row.cells[i],span*unit-10,8.2));
       const count=Math.max(1,...cells.map(a=>a.length));
       const height=(note.length+count)*11+12;
       if(y+Math.min(height,limit-130)>limit){begin();head(true);}
@@ -185,7 +187,7 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
       function space(n){
         if(y+n<=limit)return;
         begin();head(true);
-        if(context&&row.cells[0]){put('Continued from '+row.cells[0],L+5,y+3,8,teal);y+=18;}
+        if(context&&row.cells[0]){put('Continued from '+row.cells[0],L+5,y+3,8,teal,false,'left',A-10);y+=18;}
       }
       space(23);rect(L,y,A,5,fill);y+=5;
       for(let n=0;n<count;n++){
@@ -237,7 +239,7 @@ function drawDetails(r,table) {
       {total:true,cells:['Total','',...taxes(s)]}
     ]);
     table('Invoice register','Balances at '+date(r.to),[
-      ['Invoice',85],['Customer',115],['Status',53],['Taxable',74,true],['Tax + cess',69,true],
+      ['Invoice',100],['Customer',104],['Status',53],['Taxable',74,true],['Tax + cess',69,true],
       ['Invoiced',74,true],['Paid',68,true],['Balance',74,true]
     ],[
       ...bills.map(b=>({cells:[b.number,b.buyer,b.status,...sales(b.sums)],note:join([
@@ -260,7 +262,7 @@ function drawDetails(r,table) {
         ...cash(t,'taxable','tax','total')],note:join([date(b.date),rates,taxName[b.data.regime]])});
     }
     table('Line items','Discounts are deducted before tax',[
-      ['Invoice',78],['Description',125],['HSN / SAC',57],['Qty / unit',53],['Unit price',62,true],
+      ['Invoice',103],['Description',112],['HSN / SAC',57],['Qty / unit',53],['Unit price',62,true],
       ['Discount',56,true],['Taxable',69,true],['Tax + cess',64,true],['Total',70,true]
     ],[...items,{total:true,cells:['Total','','','','','',...cash(s,'taxable','tax','total')]}],{context:true});
     const refs=bills.map(({data:d,number,date:day,buyer})=>{
@@ -273,11 +275,11 @@ function drawDetails(r,table) {
       return note||route||container?{cells:[number,buyer,route||'—',container||'—'],note:join([date(day),note])}:null;
     }).filter(Boolean);
     table('Shipment details','Invoices with shipment details or notes',[
-      ['Invoice',81],['Customer',142],['Route',169],['Container',140]
+      ['Invoice',92],['Customer',131],['Route',169],['Container',140]
     ],refs,{context:true});
   }
   if(payments.length)table('Payments received','By payment date, including other invoice periods',[
-    ['Received',73],['Invoice',78],['Billed',74],['Customer',110],['Method',75],['Reference',80],['Amount',78,true]
+    ['Received',73],['Invoice',97],['Billed',74],['Customer',99],['Method',75],['Reference',80],['Amount',78,true]
   ],[
     ...payments.map(p=>({cells:[date(p.date),p.number,date(p.invoiceDate),p.buyer,p.method,p.reference||'—',rupees(p.paise)]})),
     {total:true,cells:['Total','','','','','',rupees(r.received)]}
