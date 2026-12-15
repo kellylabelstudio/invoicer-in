@@ -285,8 +285,19 @@ pub fn revise(
     if &updated["seller"] != supplier {
         return Err("The saved supplier details changed. Reopen the invoice.".into());
     }
-    if field(&original, "number") != field(updated, "number") {
-        return Err("Keep the original number when editing a registered invoice.".into());
+    let number = field(updated, "number");
+    if field(&original, "number") != number {
+        if !field(&original, "irn").is_empty() || !field(&original, "signedQr").is_empty() {
+            return Err("Invoices with an IRN or signed QR cannot be renumbered here.".into());
+        }
+        let taken: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM invoices WHERE fy=?1 AND number=?2 AND id<>?3)",
+            params![fiscal_year(date(field(&original,"date"))?), number, id],
+            |r| r.get(0),
+        ).map_err(error)?;
+        if taken {
+            return Err("That invoice number already exists in this financial year.".into());
+        }
     }
     let day = field(updated, "date");
     if fiscal_year(date(day)?) != fiscal_year(date(field(&original, "date"))?) {
@@ -310,8 +321,8 @@ pub fn revise(
     }
     tx.execute("INSERT INTO invoice_revisions(invoice,revision,data,pdf)
                 SELECT id,?2,data,pdf FROM invoices WHERE id=?1", params![id,current]).map_err(error)?;
-    tx.execute("UPDATE invoices SET day=?2,data=?3,pdf=?4,total=?5 WHERE id=?1",
-               params![id,day,updated.to_string(),pdf,total]).map_err(error)?;
+    tx.execute("UPDATE invoices SET day=?2,data=?3,pdf=?4,total=?5,number=?6 WHERE id=?1",
+               params![id,day,updated.to_string(),pdf,total,number]).map_err(error)?;
     let auto = settings["driveAuto"].as_bool() == Some(true);
     let account = field(&settings, "driveAccount");
     let changed = tx.execute("UPDATE uploads SET status=CASE WHEN ?2 AND account=?3 THEN 'Queued' ELSE 'Outdated' END,
@@ -862,6 +873,34 @@ mod workflow_tests {
         updated["items"][0]["unitPrice"]=json!("0");
         assert!(revise(&mut db,&id,1,&updated,b"%PDF-too-low".to_vec()).is_err());
         assert_eq!(invoices(&db).unwrap()[0].revision,1);
+    }
+
+    #[test]
+    fn correcting_an_invoice_number_preserves_history_and_rejects_conflicts() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let mut db = store.lock().unwrap();
+        let id = sample_invoice(&mut db);
+        let original = invoice(&db, &id).unwrap();
+        let mut second = original.clone();
+        second["number"] = json!("INV-0002");
+        issue(&mut db, &second, b"%PDF-two".to_vec()).unwrap();
+        save_payment(&mut db, &id, json!({"id":Uuid::new_v4().to_string(),
+            "amount":"40","date":"2020-01-01","method":"Cash"})).unwrap();
+        second["number"] = json!("inv-0002");
+        assert!(revise(&mut db, &id, 0, &second, b"%PDF-wrong".to_vec()).is_err());
+        assert_eq!(invoice(&db, &id).unwrap(), original);
+        second["number"] = json!("INV-0011");
+        revise(&mut db, &id, 0, &second, b"%PDF-new".to_vec()).unwrap();
+        let registered = invoices(&db).unwrap().into_iter().find(|r| r.id == id).unwrap();
+        assert_eq!(registered.number, "INV-0011");
+        assert_eq!(registered.paid, 4000);
+        assert_eq!(registered.revision, 1);
+        assert_eq!(next_number(&db, "2020-01-02").unwrap(), "INV-0012");
+        let old: String = db.query_row("SELECT data FROM invoice_revisions WHERE invoice=?1",
+            [&id], |r| r.get(0)).unwrap();
+        assert_eq!(decode(old).unwrap(), original);
+        db.execute("UPDATE invoices SET data=json_set(data,'$.irn','protected') WHERE id=?1", [&id]).unwrap();
+        assert!(revise(&mut db, &id, 1, &original, b"%PDF-rejected".to_vec()).is_err());
     }
 
     #[test]

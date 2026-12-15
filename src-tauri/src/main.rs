@@ -5,6 +5,7 @@ mod display;
 mod drive;
 mod invoice;
 mod store;
+mod profiles;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::Local;
@@ -18,6 +19,34 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 type Data<'a> = State<'a, Arc<store::Store>>;
+
+#[tauri::command]
+fn list_profiles(app: AppHandle, data: Data<'_>) -> Result<Value> {
+    let root = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    profiles::list(&root, &*data.lock()?)
+}
+
+#[tauri::command]
+fn switch_profile(app: AppHandle, data: Data<'_>, gate: State<'_, DriveGate>,
+                  id: Option<String>, name: Option<String>) -> Result<()> {
+    let _guard = gate.0.try_lock()
+        .map_err(|_| "Wait for the current Drive operation to finish, then switch profiles.")?;
+    let root = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    profiles::switch(&root, &mut *data.lock()?, id, name)
+}
+
+#[tauri::command]
+fn save_picture(data: Data<'_>, picture: Option<String>) -> Result<()> {
+    if let Some(p) = &picture {
+        if p.len() > 200_000 || !p.starts_with("data:image/jpeg;base64,") {
+            return Err("Choose a smaller profile image.".into());
+        }
+    }
+    let db = data.lock()?;
+    let mut s = store::settings(&db)?;
+    s["profilePicture"] = serde_json::json!(picture);
+    store::set_settings(&db, &s)
+}
 
 #[tauri::command]
 fn set_window_glass(window: tauri::WebviewWindow, enabled: bool) -> Result<bool> {
@@ -40,7 +69,7 @@ fn save_settings(data: Data<'_>, value: Value) -> Result<Value> {
     let auto = value["driveAuto"].as_bool().unwrap_or(false);
     if auto
         && (current["driveAccount"].is_null()
-            || drive::status()["account"] != current["driveAccount"])
+            || drive::status(&db)?["account"] != current["driveAccount"])
     {
         return Err("Connect the Google Drive account before enabling automatic uploads.".into());
     }
@@ -188,7 +217,7 @@ async fn export_invoice(app: AppHandle, data: Data<'_>, id: String, revision: Op
         let (number, pdf): (String, Option<Vec<u8>>) = {
             let db = data.lock()?;
             if let Some(version) = revision {
-                db.query_row("SELECT i.number,r.pdf FROM invoice_revisions r JOIN invoices i ON i.id=r.invoice
+                db.query_row("SELECT COALESCE(json_extract(r.data,'$.number'),i.number),r.pdf FROM invoice_revisions r JOIN invoices i ON i.id=r.invoice
                     WHERE i.id=?1 AND r.revision=?2", params![id,version], |row| Ok((row.get(0)?,row.get(1)?)))
             } else {
                 db.query_row("SELECT number,pdf FROM invoices WHERE id=?1", [&id], |row| Ok((row.get(0)?,row.get(1)?)))
@@ -267,8 +296,10 @@ async fn import_legacy(app: AppHandle, data: Data<'_>) -> Result<Option<store::I
 async fn backup(app: AppHandle, data: Data<'_>) -> Result<bool> {
     let data = Arc::clone(data.inner());
     tauri::async_runtime::spawn_blocking(move || {
+        let profile = profiles::identifier(&*data.lock()?)?.to_owned();
         let filename = format!(
-            "invoicer-in-backup-{}.sqlite",
+            "invoicer-in-backup-{}-{}.sqlite",
+            &profile[..8],
             Local::now().format("%Y%m%d-%H%M%S")
         );
         let Some(path) = app
@@ -292,8 +323,8 @@ async fn backup(app: AppHandle, data: Data<'_>) -> Result<bool> {
 }
 
 #[tauri::command]
-fn drive_status() -> Value {
-    drive::status()
+fn drive_status(data: Data<'_>) -> Result<Value> {
+    drive::status(&*data.lock()?)
 }
 
 #[tauri::command]
@@ -432,11 +463,12 @@ async fn restore_backup(
         let _guard = gate
             .try_lock()
             .map_err(|_| "Google Drive is busy. Try again after its current upload finishes.")?;
+        let profile = profiles::identifier(&*data.lock()?)?.to_owned();
         let folder = app
             .path()
             .app_local_data_dir()
             .map_err(|e| e.to_string())?
-            .join("backups");
+            .join("backups").join(profile);
         fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
         let safety = folder.join(format!("before-restore-{}.sqlite", uuid::Uuid::new_v4()));
         store::restore_from(
@@ -502,7 +534,7 @@ fn main() {
             let dir = app.path().app_local_data_dir()?;
             fs::create_dir_all(&dir)?;
             let store = Arc::new(
-                store::Store::open(&dir.join("invoice-desk.sqlite"))
+                profiles::open(&dir)
                     .map_err(std::io::Error::other)?,
             );
             let gate = Arc::new(Mutex::new(()));
@@ -512,6 +544,9 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            list_profiles,
+            switch_profile,
+            save_picture,
             set_window_glass,
             list_services,
             save_service,

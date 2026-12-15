@@ -3,7 +3,7 @@
 An offline-first Windows desktop invoicing app for Indian GST-registered small businesses. Built by **Kelly Label Studio**. It grew out of an invoicing workflow developed with **SSKT Logistics**. The app uses a Tauri desktop shell, a Rust core, SQLite, and an original glass interface designed for Windows.
 
 ## Windows beta
-Extract the beta ZIP and run the setup executable in `Windows/`. Open **Invoicer In** from the Windows Start menu.
+Extract the beta ZIP and run the setup executable. Open **Invoicer In** from the Windows Start menu.
 
 
 - New installations start in **Light** with a teal accent. Choose the computer, sun or moon in the toolbar to follow Windows, use Light, or use Dark. Existing saved choices are respected. Dark uses neutral black surfaces, white text and a purple default accent. **Settings → Appearance** offers separate Light and Dark accent presets, color pickers, hex entry and individual resets. Colors update immediately and are remembered on this PC; app colors do not change printed invoices.
@@ -14,12 +14,20 @@ Extract the beta ZIP and run the setup executable in `Windows/`. Open **Invoicer
 - Search the customer address book, apply billing and dispatch details, or save a new customer from an invoice. Issued invoices retain a snapshot of the addresses and amounts.
 - **Smart ✨ sizing** is the default for new installations. It uses the available window space and Windows DPI scaling, and adjusts when resizing or moving between monitors. The starting window fits the current monitor's work area, excluding the taskbar. The toolbar shows the current percentage and opens **Settings → Appearance**, where 100%, 90%, 80%, and 75% manual overrides and Comfortable or Compact spacing remain available. Existing manual choices are preserved. Display scaling does not change invoice paper size or PDF output.
 - Switch between side-by-side live preview and a full-width form. Choose the freight layout based on the corrected SSKT invoice with Container fields, ruled address boxes, and right-aligned tax totals, or use the standard A4 template. Move and resize fields, adjust table columns and page dimensions, snap to a grid, undo changes, and save named template copies.
-- Click an invoice number in the register to edit it. **Save changes** keeps its number and payments, archives the previous PDF, and updates the local balance. Click the number again to export a previous PDF. Invoice edits autosave independently of a new invoice draft.
+- Select an invoice row or pencil to edit it. Choose **Change number** in Details to correct a number, then review the old and new numbers before saving. Existing IRNs and signed QRs lock the number. Changes apply to the local register and revised PDF. Review external records and previously shared copies separately. **Save changes** retains payments, archives the previous PDF, and updates the local balance. Click the number again to export a previous PDF. Invoice edits autosave independently of a new invoice draft.
 - New lines start at 18% total GST and 0% cess. Under CGST + SGST, the invoice shows 9% of each. Override the line rate for a different treatment.
 - Export a CSV invoice register, duplicate existing invoices into drafts, and create a local workspace backup.
 - Opt in to automatic Google Drive uploads of newly issued PDFs. Private uploads use a persistent retry queue. Share an individual invoice when you want anyone with its link to view it.
 
 The freight template follows the supplied SSKT layout and uses fictional data in its editor preview. Supplier names, logos, GSTINs and contacts are configured locally. In Settings, enter bank transfer details and enable the smaller bank QR on each invoice that should carry it. It encodes text for manual bank transfer. The default freight PDF has one upper-right invoice QR. To adopt the corrected preset after saving an older custom layout, load **Freight · SSKT layout** in the layout editor and select **Save layout**.
+
+## Business profiles and invoice register
+
+Select the profile at the bottom of the sidebar to add or switch businesses. The original workspace stays in its original database. Each additional business gets a separate database, invoice sequence, drafts, payments, supplier settings, picture and Google Drive credentials. Switching reopens the interface and keeps pending uploads for the next time that business is active. Profiles share the Windows account and app appearance preferences. They do not provide password protection.
+
+Choose **Change picture** to set a sidebar photo. The supplier logo on PDFs is configured separately. Use **Help & about → Create backup** for each business before updating. Restore a backup only in the intended business. The profile index and Windows credentials are outside individual database backups.
+
+The date menu starts on **All dates**. Click a summary or payment tab, search and sort columns, then export the matching CSV. Payment status opens the payment history. The page icon exports the saved PDF. Open the row menu for Duplicate, Drive link, Share or upload retries.
 
 ## UPI and payment records
 
@@ -81,4 +89,4 @@ Use fictional records for these checks before distributing a release.
 
 MIT for the app source. The bundled DejaVu Sans font has its own license in `web/assets/`.
 
-The interface uses system fonts and original vector icons and CSS materials. Apple design kit templates, SF Pro, and SF Symbols are not bundled: their licenses do not grant redistribution for this Windows app. See [Apple Design Resources license](https://developer.apple.com/support/downloads/terms/apple-design-resources/Apple-Design-Resources-License-20230621-English.pdf) and [Apple font terms](https://developer.apple.com/fonts/).
+The interface uses bundled Inter subsets under the SIL Open Font License, system fonts and original vector icons and CSS materials. Apple design kit templates, SF Pro, and SF Symbols are not bundled: their licenses do not grant redistribution for this Windows app. See [Apple Design Resources license](https://developer.apple.com/support/downloads/terms/apple-design-resources/Apple-Design-Resources-License-20230621-English.pdf) and [Apple font terms](https://developer.apple.com/fonts/).

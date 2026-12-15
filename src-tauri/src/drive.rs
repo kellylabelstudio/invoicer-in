@@ -1,5 +1,6 @@
 use crate::invoice::Result;
 use crate::store::{self, Store};
+use crate::profiles::credential_name;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::Utc;
 use rand::{rngs::OsRng, RngCore};
@@ -30,47 +31,52 @@ struct Credentials {
 }
 
 #[cfg(windows)]
-fn vault() -> Result<keyring::Entry> {
-    keyring::Entry::new("com.kellylabelstudio.gstinvoicedesk", "Google Drive")
+fn vault(key: &str) -> Result<keyring::Entry> {
+    keyring::Entry::new("com.kellylabelstudio.gstinvoicedesk", key)
         .map_err(|_| "Windows Credential Manager is unavailable.".into())
 }
 
 #[cfg(windows)]
-fn credentials() -> Result<Credentials> {
-    let raw = vault()?
+fn credentials(key: &str) -> Result<Credentials> {
+    let raw = vault(key)?
         .get_password()
         .map_err(|_| "Connect Google Drive in Settings.")?;
     serde_json::from_str(&raw).map_err(|_| "Reconnect Google Drive in Settings.".into())
 }
 
 #[cfg(not(windows))]
-fn credentials() -> Result<Credentials> {
+fn credentials(_: &str) -> Result<Credentials> {
     Err("Drive credentials require Windows Credential Manager.".into())
 }
 
 #[cfg(windows)]
-fn save_credentials(creds: &Credentials) -> Result<()> {
+fn save_credentials(key: &str, creds: &Credentials) -> Result<()> {
     let raw = serde_json::to_string(creds).map_err(|_| "Cannot encode Drive credentials.")?;
-    vault()?
+    vault(key)?
         .set_password(&raw)
         .map_err(|_| "Cannot save to Windows Credential Manager.".into())
 }
 
 #[cfg(not(windows))]
-fn save_credentials(_: &Credentials) -> Result<()> {
+fn save_credentials(_: &str, _: &Credentials) -> Result<()> {
     Err("Drive credentials require Windows Credential Manager.".into())
 }
 
-pub fn status() -> Value {
-    credentials().map_or_else(
+pub fn status(db: &rusqlite::Connection) -> Result<Value> {
+    Ok(credentials(&credential_name(db)?).map_or_else(
         |_| json!({"connected":false}),
         |c| json!({"connected":true,"email":c.email,"account":c.account}),
-    )
+    ))
+}
+
+fn current_credentials(store: &Store) -> Result<Credentials> {
+    let key = credential_name(&*store.lock()?)?;
+    credentials(&key)
 }
 
 pub fn disconnect(db: &Store) -> Result<()> {
     #[cfg(windows)]
-    match vault()?.delete_credential() {
+    match vault(&credential_name(&*db.lock()?)?)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => {}
         Err(_) => return Err("Cannot remove Drive credentials.".into()),
     }
@@ -240,7 +246,7 @@ pub fn connect(store: &Store, client_id: String, client_secret: String) -> Resul
         account: account.into(),
         email: user["user"]["emailAddress"].as_str().unwrap_or("").into(),
     };
-    save_credentials(&creds)?;
+    save_credentials(&credential_name(&*store.lock()?)?, &creds)?;
     let db = store.lock()?;
     let mut s = store::settings(&db)?;
     if s["driveAccount"].as_str() != Some(account) {
@@ -248,7 +254,7 @@ pub fn connect(store: &Store, client_id: String, client_secret: String) -> Resul
     }
     s["driveAccount"] = json!(account);
     store::set_settings(&db, &s)?;
-    Ok(status())
+    status(&db)
 }
 
 fn access(client: &Client, creds: &Credentials) -> Result<String> {
@@ -315,7 +321,7 @@ fn take_job(store: &Store, account: &str) -> Result<Option<Job>> {
 }
 
 fn upload(store: &Store, job: &Job) -> Result<()> {
-    let creds = credentials()?;
+    let creds = current_credentials(store)?;
     if creds.account != job.account {
         return Err("Reconnect the Drive account that queued this invoice.".into());
     }
@@ -384,6 +390,10 @@ fn upload(store: &Store, job: &Job) -> Result<()> {
                 .query(&[("uploadType", "media")]).bearer_auth(&token)
                 .header("Content-Type", "application/pdf").body(job.pdf.clone()).send(),
                 "Drive PDF update")?;
+            google(client.patch(format!("{API}/files/{id}"))
+                .bearer_auth(&token)
+                .json(&json!({"name":format!("{filename}.pdf")})).send(),
+                "Drive PDF filename update")?;
         }
         other => {
             google(other, "Drive upload")?;
@@ -404,7 +414,7 @@ pub struct DriveGate(pub Arc<Mutex<()>>);
 pub fn worker(store: Arc<Store>, gate: Arc<Mutex<()>>) {
     std::thread::spawn(move || loop {
         if let Ok(_guard) = gate.try_lock() {
-            if let Ok(Some(job)) = credentials().and_then(|creds| take_job(&store, &creds.account))
+            if let Ok(Some(job)) = current_credentials(&store).and_then(|creds| take_job(&store, &creds.account))
             {
                 if let Err(message) = upload(&store, &job) {
                     let attempts = job.attempts + 1;
@@ -422,7 +432,7 @@ pub fn worker(store: Arc<Store>, gate: Arc<Mutex<()>>) {
 }
 
 pub fn retry(store: &Store, invoice: &str) -> Result<()> {
-    let account = credentials()?.account;
+    let account = current_credentials(store)?.account;
     let db = store.lock()?;
     let changed = db
         .execute(
@@ -458,7 +468,7 @@ pub fn link(store: &Store, invoice: &str, public: bool) -> Result<String> {
         return Err("Invalid Drive file ID.".into());
     }
     if public {
-        let creds = credentials()?;
+        let creds = current_credentials(store)?;
         if creds.account != account {
             return Err("Reconnect the Drive account that uploaded this invoice.".into());
         }

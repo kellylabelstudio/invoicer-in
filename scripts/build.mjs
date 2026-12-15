@@ -8,6 +8,7 @@ const require = createRequire(import.meta.url);
 const target = join(root, 'dist');
 await rm(target, { recursive: true, force: true });
 await cp(join(root, 'web'), target, { recursive: true });
+await cp(join(root, 'src-tauri/icons/icon.png'), join(target, 'assets/app-icon.png'));
 await mkdir(join(target, 'vendor'), { recursive: true });
 for (const [pkg, file, output] of [
   ['pdf-lib', 'pdf-lib.min.js', 'pdf-lib.js'],

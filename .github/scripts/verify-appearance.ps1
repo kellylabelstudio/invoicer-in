@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 public static class InvoicerAppearanceCheck {
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out int value, int size);
+  [DllImport("user32.dll", EntryPoint="GetWindowLongW")] public static extern int WindowStyle(IntPtr window, int index);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect bounds);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
@@ -54,6 +55,12 @@ function Save-InvoicerScreenshot([string] $Name) {
   } finally { $graphics.Dispose(); $bitmap.Dispose() }
 }
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+# Native caption, system menu (Close), Minimize and Maximize styles.
+$captionStyles = 0x00CF0000
+if (([InvoicerAppearanceCheck]::WindowStyle($WindowHandle,-16) -band $captionStyles) -ne $captionStyles) {
+  throw 'The Windows title bar or its control buttons are missing.'
+}
+Write-Host 'Native title bar, resize, minimize, maximize and system menu are enabled.'
 Wait-DwmAttribute 38 3
 Write-Host 'Native Desktop Acrylic is active.'
 Save-InvoicerScreenshot 'light-glass.png'
