@@ -1,3 +1,4 @@
+import {ratePoints,withholding,defaultRate,paymentPayload} from './tds.mjs';
 import {route,windowControls,connectTitlebar,paintWindowButton} from './window.mjs';
 import {harbour} from './harbour.mjs';
 import {checkPeriod,customerStatement,statementCustomers,presetDates,rupees,summarize} from './summary.mjs';
@@ -430,7 +431,7 @@ async function uiClick(ev){
     q('.sorter[data-value="'+value+'"]')?.focus({preventScroll:true});
   } else if(cmd==='drive'){
     const rows=state.invoices;
-    popup(button,'<strong class="menuhead">Google Drive</strong><p>'+(state.drive.connected?rows.filter(r=>r.driveStatus==='Uploaded').length+' uploaded · '+rows.filter(r=>['Queued','Uploading','Retrying'].includes(r.driveStatus)).length+' pending':'Local records only')+'</p>'+btn('nav','Settings','', 'data-id="settings"','settings'));
+    popup(button,'<strong class="menuhead">Google Drive</strong><p>'+(state.drive.connected?rows.filter(r=>r.driveStatus==='Uploaded').length+' uploaded · '+rows.filter(r=>['Queued','Uploading','Retrying'].includes(r.driveStatus)).length+' pending':'Keep issued invoice PDFs in your Google Drive.')+'</p>'+(state.drive.connected?'':btn('connect','Connect Google Drive','primary','','cloud'))+btn('nav','Settings','', 'data-id="settings"','settings'));
   } else if(cmd==='regmenu'){
     popup(button,btn('nav','Saved customers','','data-id="customers"','people')+btn('nav','Saved services','','data-id="services"','box')+btn('nav','Layout editor','','data-id="layout"','layout')+'<hr>'+btn('import','Import from Python','','','load'));
   } else if(cmd==='more'){
@@ -540,6 +541,7 @@ function contactView() {
     btn('cancel-customer','Cancel')+btn('save-customer','Save customer','primary','','save'),'Address book')+
     `<div id="contact-form" class="panel-list">${section('Customer contact',`<div class="grid three">${field('name','Display name',c.name)+
       field('email','Email',c.email,'email')+field('phone','Phone',c.phone,'tel')}</div>`)}
+    ${section('Payment preferences',`<div class="grid">${field('tdsRate','Default TDS (%)',c.tdsRate,'text','inputmode="decimal" maxlength="6" placeholder="Optional"')}<p class="muted">Applies to the amount received on each new payment. Leave blank for manual entry. You can override it without changing this default.</p></div>`)}
     ${section('Billing details',partyGrid('billing',c.billing))}
     ${section('Default shipping details',partyGrid('shipping',c.shipping),btn('copy-customer-address','Copy billing details','subtle'))}</div>`;
 }
@@ -592,13 +594,17 @@ function settingsView() {
     ${section('UPI payments',`<p class="muted">Use the UPI ID from your business’s payment app. Check the recipient in your UPI app before sharing an invoice.</p><div class="grid">${field('payment.upiId','Business UPI ID',s.payment?.upiId,'text','placeholder="business@bank" maxlength="320"')+field('payment.upiName','Payee name',s.payment?.upiName,'text','maxlength="100"')}</div>`, '', 'settings-upi')}
     ${section('Bank transfer QR',`<p class="notice">Optional. These details are stored on this PC and printed only when you enable the bank QR on an invoice.</p>
       <div class="grid">${paymentFields.map(([key,label])=>field('payment.'+key,label,s.payment?.[key],'text',key==='account'?'inputmode="numeric" maxlength="40" autocomplete="off"':'maxlength="75" autocomplete="off"')).join('')}</div>`)}
-    ${section('Google Drive',`<div class="meta-line"><p>${connected?`Connected${state.drive.email?' as '+e(state.drive.email):''}.`:'Connect a Google Desktop OAuth client to upload issued PDFs.'}</p>
+    ${section('Google Drive',`<div class="meta-line"><p>${connected?`Connected${state.drive.email?' as '+e(state.drive.email):''}.`:state.drive.configured?'Choose your Google account and allow access to files created by Invoicer In.':'Set up this PC once using a Google Desktop app JSON file. No AI Studio key needed.'}</p>
       <span class="tag ${connected?'ok':''}">${connected?'Connected':'Disconnected'}</span></div>
       ${connected?`<p class="notice">New uploads are private. Use Share on a specific invoice to turn on anyone-with-the-link access.</p>
         ${toggle('driveAuto','Automatically upload newly issued invoices',s.driveAuto)}`:
-        `<div id="drive-form" class="grid">${field('clientId','Desktop OAuth client ID','','text','autocomplete="off"')+
-           field('clientSecret','Desktop OAuth client secret','','password','autocomplete="off"')}</div><p class="muted">Enable the Google Drive API in Google Cloud and create a Desktop app OAuth client. Choose its downloaded JSON file to fill both fields, or paste them above. If the project is in Testing, add the sign-in email under Audience → Test users.</p><label class="field"><span>Desktop client JSON</span><input type="file" name="driveCredentials" accept=".json,application/json"></label><p class="muted">After connecting, enable automatic uploads and save settings.</p>`}`,
-      connected?btn('disconnect','Disconnect','subtle'):btn('connect','Connect Google Drive','','','cloud'))}
+        `<details id="drive-form" ${state.drive.configured?'':'open'}><summary>${state.drive.configured?'Change desktop app registration':'One-time setup'}</summary>
+         <p class="muted">Ask your administrator for the Desktop app JSON from Google Cloud. After sign-in, Windows remembers this app registration across business profiles. Each account signs in separately.</p>
+         <label class="field"><span>Desktop app JSON</span><input type="file" name="driveCredentials" accept=".json,application/json"></label>
+         <details><summary>Enter credentials manually</summary><div class="grid">${field('clientId','Desktop OAuth client ID','','text','autocomplete="off"')+
+           field('clientSecret','Desktop OAuth client secret','','password','autocomplete="off"')}</div></details></details>
+           <p class="muted">After connecting, enable automatic uploads and save settings.</p>`}`,
+      connected?btn('disconnect','Disconnect','subtle'):btn('connect','Connect Google Drive','primary','','cloud'),'drive-settings')}
     ${section('Local data',`<p class="muted">Import your Python invoice and customer history or create a copy of this workspace database.</p>
     ${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('import','Import from Python')+btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
     </div>`;
@@ -609,6 +615,7 @@ function render() {
   if(state.view==='invoices'&&period!=='all'&&!invoicePeriods(state.invoices).has(period))period='all';
   root.innerHTML = frame({invoices:invoicesView,draft:draftView,customers:customersView,contact:contactView,layout:layoutView,settings:settingsView,services:servicesView,service:serviceView,payments:paymentsView,report:reportView,help:helpView}[state.view]());
   paintWindowButton();
+  if(state.view==='payments')showTds();
   if(state.view==='report')bindReport();
   paintDisplayControls();
   paintColorControls();
@@ -808,7 +815,7 @@ root.addEventListener('input', event => {
   if(name==='draftServiceSearch'){state.draftServiceFilter=input.value;document.querySelector('#service-picker-options').innerHTML=serviceOptions();return;}
   if(name==='serviceSearch'){state.serviceFilter=input.value;document.querySelector('#service-rows').innerHTML=serviceRows();return;}
   if(input.closest('#service-form')){setByPath(state.service,name,input.value);return;}
-  if(input.closest('#payment-form')){setByPath(state.paymentForm,name,input.value);return;}
+  if(input.closest('#payment-form')){setByPath(state.paymentForm,name,input.value);showTds();return;}
   if(name==='invoiceSearch') {
     state.filter=input.value;document.querySelector('#invoice-rows').innerHTML=invoiceRows();return;
   }
@@ -871,6 +878,7 @@ root.addEventListener('change', async event => {
   if(input.name==='driveCredentials' && input.files?.[0]) {
     const file=input.files[0];
     try {
+      input.closest('#drive-form').querySelectorAll('[name=clientId],[name=clientSecret]').forEach(el=>el.value='');
       if(file.size>64_000)throw Error('Choose a Google Desktop app client JSON file.');
       const client=JSON.parse(await file.text()).installed;
       if(!client?.client_id?.endsWith('.apps.googleusercontent.com') || typeof client.client_secret!=='string' || !client.client_secret)
@@ -1078,6 +1086,7 @@ document.addEventListener('click', async event => {
     } else if(action==='save-customer') {
       button.disabled=true;
       try {
+        ratePoints(state.customer.tdsRate);
         const customer=await invoke('save_customer',{value:state.customer});
         state.customers=await invoke('list_customers');
         if(state.fromDraft) {state.draft.customerId=customer.id;state.editorTab='customer';queueDraft();}
@@ -1123,15 +1132,32 @@ document.addEventListener('click', async event => {
       state.settings=readSettings(document.querySelector('#settings-form'));
       delete state.settings.seller.logo;render();notify('Logo removed. Select Save settings to keep the change.');
     } else if(action==='connect') {
-      const form=document.querySelector('#settings-form');
-      const clientId=form.querySelector('[name=clientId]').value;
-      const clientSecret=form.querySelector('[name=clientSecret]').value;
-      state.settings=await invoke('save_settings',{value:readSettings(form)});
-      button.disabled=true;
-      notify('Complete Google sign-in in your browser.');
-      try {await invoke('drive_connect',{clientId,clientSecret});}
-      finally {button.disabled=false;}
-      await refresh();render();notify('Google Drive connected.');
+      const form=q('#settings-form');
+      const clientId=form?.querySelector('[name=clientId]')?.value.trim()||'';
+      const clientSecret=form?.querySelector('[name=clientSecret]')?.value.trim()||'';
+      if(!state.drive.configured&&!clientId&&!clientSecret){
+        if(state.view==='draft')await persistDraft();
+        if(!form){
+          if(['contact','service','payments','layout'].includes(state.view)&&
+             !await confirm('Open Drive setup?','Unsaved edits on this page will be lost.','Open settings'))return;
+          state.view='settings';render();
+        }
+        q('#drive-settings').scrollIntoView({block:'center'});
+        q('[name=driveCredentials]').focus({preventScroll:true});
+        notify('Choose the Desktop app JSON once on this PC.');return;
+      }
+      if((clientId||clientSecret)&&(!clientId.endsWith('.apps.googleusercontent.com')||!clientSecret))
+        throw Error('Choose the Desktop app JSON or fill in both fields.');
+      state.locked=true;button.disabled=true;
+      try {
+        notify('Complete Google sign-in in your browser.');
+        state.drive=await invoke('drive_connect',{clientId,clientSecret});
+        const settings=await invoke('get_settings');
+        if(form)state.settings={...readSettings(form),driveAccount:settings.driveAccount,driveAuto:settings.driveAuto};
+        else state.settings=settings;
+        render();notify('Drive connected. Automatic uploads are optional in Settings.');
+        if(form)q('#drive-settings').scrollIntoView({block:'center'});
+      } finally {state.locked=false;button.disabled=false;}
     } else if(action==='disconnect') {
       if(!await confirm('Disconnect Google Drive?','Future invoices will stay on this PC. Files already uploaded will remain in your Drive.','Disconnect')) return;
       await invoke('drive_disconnect');await refresh();render();notify('Google Drive disconnected.');
@@ -1246,7 +1272,29 @@ function serviceView() {
     `<div id="service-form">${section('Service details',`<div class="grid">${[['code','Item code'],['description','Description'],['hsn','HSN / SAC'],['unit','Unit / UQC'],['unitPrice','Unit price (₹)'],['gstRate','Total GST %'],['cessRate','Cess %']].map(([key,label])=>field(key,label,s[key],'text',['unitPrice','gstRate','cessRate'].includes(key)?'inputmode="decimal" maxlength="18"':'maxlength="220"')).join('')}</div>`)}</div>`;
 }
 function newPayment(row) {
-  return {id:crypto.randomUUID(),tds:'',amount:((row.balance??row.total)/100).toFixed(2),date:today(),method:'Bank transfer',reference:'',note:''};
+  const tdsRate=state.paymentDefault||'';
+  return {id:crypto.randomUUID(),tdsRate,mode:tdsRate?'percent':'amount',tds:'',amount:((row.balance??row.total)/100).toFixed(2),date:today(),method:'Bank transfer',reference:'',note:''};
+}
+function tdsControl(p) {
+  const percent=p.mode==='percent';
+  return `<div id="tds-control">
+    <div class="tds-entry">${field(percent?'tdsRate':'tds',percent?'TDS (%)':'TDS (₹)',percent?p.tdsRate:p.tds,'text','inputmode="decimal" maxlength="18" aria-describedby="tds-result" placeholder="Optional"')}
+    <div class="tds-switch" role="group" aria-label="TDS entry">
+      ${btn('tds-mode','₹','','data-id="amount" aria-label="TDS amount" aria-pressed="'+!percent+'"')}
+      ${btn('tds-mode','%','','data-id="percent" aria-label="TDS percentage" aria-pressed="'+percent+'"')}
+    </div></div>
+    <small id="tds-result" aria-live="polite"></small>
+  </div>`;
+}
+function showTds(){
+  const p=state.paymentForm,out=q('#tds-result');
+  if(!out)return;
+  out.classList.remove('invalid');
+  try{
+    const result=p.mode==='percent'?withholding(p.amount,p.tdsRate):'';
+    out.textContent=result?`₹${result} TDS on ₹${p.amount} received`:
+      p.mode==='percent'?'Percentage of this receipt':'Enter the deduction in rupees';
+  }catch(error){out.textContent=error.message;out.classList.add('invalid');}
 }
 function paymentsView() {
   const row=state.invoices.find(r=>r.id===state.paymentInvoice);
@@ -1268,7 +1316,7 @@ function paymentsView() {
     <div class="pay-head"><h2>Record payment</h2><span>Confirm receipt in your bank or payment app first.</span></div>
     <div id="payment-form">
       ${field('amount','Amount received (₹)',p.amount,'text','inputmode="decimal"')}
-      ${field('tds','TDS (₹)',p.tds,'text','inputmode="decimal" maxlength="18" aria-describedby="tds-hint" placeholder="Optional"')}
+      ${tdsControl(p)}
       ${field('date','Payment date',p.date,'date','max="'+today()+'"')}
       ${select('method','Payment method',p.method,['UPI','Bank transfer','Cash','Other'].map(v=>[v,v]))}
       ${field('reference','Transaction reference',p.reference,'text','maxlength="200" placeholder="Reference or UTR"')}
@@ -1285,7 +1333,7 @@ function paymentsView() {
      <tbody>${state.payments.map(receipt=>`<tr>
       <td>${e(shortDay(receipt.date))}</td><td>${e(receipt.method)}</td><td>${e(receipt.reference)||'—'}</td>
       <td class="money">${amount(receipt.paise)}</td>
-      <td class="money tds-value">${Number.isSafeInteger(receipt.tdsPaise)?amount(receipt.tdsPaise):'—'}</td>
+      <td class="money tds-value">${Number.isSafeInteger(receipt.tdsPaise)?amount(receipt.tdsPaise):'—'}${receipt.tdsRate?'<small>'+e(receipt.tdsRate)+'% of receipt</small>':''}</td>
       <td>${btn('delete-payment','Remove','subtle danger',`data-id="${e(receipt.id)}"`)}</td></tr>`).join('')}</tbody></table></div>`:
     '<p class="muted">No payments recorded for this invoice.</p>'}
   </section>`;
@@ -1367,14 +1415,25 @@ async function businessAction(action,id,button) {
     const empty=state.draft.items.findIndex(line=>!line.description&&!line.unitPrice);
     if(empty>=0)state.draft.items[empty]=item;else state.draft.items.push(item);
     queueDraft();render();
+  } else if(action==='tds-mode') {
+    const p=state.paymentForm;
+    if(p.mode===id)return true;
+    if(id==='amount'){
+      try{p.tds=withholding(p.amount,p.tdsRate);}catch{p.tds='';}
+    }
+    p.mode=id;
+    q('#tds-control').outerHTML=tdsControl(p);
+    showTds();q('#tds-control input').select();
   } else if(action==='payments') {
-    state.paymentInvoice=id;state.payments=await invoke('list_payments',{invoice:id});
+    const [payments,invoice]=await Promise.all([invoke('list_payments',{invoice:id}),invoke('get_invoice',{id})]);
+    state.paymentDefault=defaultRate(invoice,state.customers);
+    state.paymentInvoice=id;state.payments=payments;
     state.paymentForm=newPayment(state.invoices.find(r=>r.id===id));state.view='payments';render();
   } else if(action==='record-payment'||action==='delete-payment') {
     if(action==='delete-payment'&&!await confirm('Remove this payment record?','The outstanding amount will be recalculated. This only changes your local payment record.','Remove payment'))return true;
     state.locked=true;button.disabled=true;
     try {
-      if(action==='record-payment')await invoke('save_payment',{invoice:state.paymentInvoice,value:state.paymentForm});
+      if(action==='record-payment')await invoke('save_payment',{invoice:state.paymentInvoice,value:paymentPayload(state.paymentForm)});
       else await invoke('delete_payment',{invoice:state.paymentInvoice,id});
       await refresh();state.payments=await invoke('list_payments',{invoice:state.paymentInvoice});
       state.paymentForm=newPayment(state.invoices.find(r=>r.id===state.paymentInvoice));render();notify('Payment records updated.');

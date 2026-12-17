@@ -62,9 +62,47 @@ fn save_credentials(_: &str, _: &Credentials) -> Result<()> {
     Err("Drive credentials require Windows Credential Manager.".into())
 }
 
+// Only the Desktop app registration is reusable across profiles on this PC.
+// Account tokens remain separate under the existing profile-specific keys.
+#[derive(Serialize, Deserialize)]
+struct DesktopClient {
+    client_id: String,
+    client_secret: String,
+}
+
+#[cfg(windows)]
+const APP_KEY: &str = "invoicer-desktop-oauth-client";
+
+fn configured_client() -> Option<DesktopClient> {
+    #[cfg(windows)]
+    if let Ok(entry) = vault(APP_KEY) {
+        if let Ok(raw) = entry.get_password() {
+            if let Ok(client) = serde_json::from_str::<DesktopClient>(&raw) {
+                return Some(client);
+            }
+        }
+    }
+    let id = option_env!("INVOICER_DESKTOP_CLIENT_ID")?.trim();
+    let secret = option_env!("INVOICER_DESKTOP_CLIENT_SECRET")?.trim();
+    if !id.ends_with(".apps.googleusercontent.com") || secret.is_empty() {
+        return None;
+    }
+    Some(DesktopClient { client_id: id.into(), client_secret: secret.into() })
+}
+
+#[cfg(windows)]
+fn remember_client(creds: &Credentials) -> Result<()> {
+    let registration = DesktopClient {
+        client_id: creds.client_id.clone(),
+        client_secret: creds.client_secret.clone(),
+    };
+    let data = serde_json::to_string(&registration).map_err(|_| "Cannot encode desktop client.")?;
+    vault(APP_KEY)?.set_password(&data).map_err(|_| "Cannot remember desktop client.".into())
+}
+
 pub fn status(db: &rusqlite::Connection) -> Result<Value> {
     Ok(credentials(&credential_name(db)?).map_or_else(
-        |_| json!({"connected":false}),
+        |_| json!({"connected":false,"configured":configured_client().is_some()}),
         |c| json!({"connected":true,"email":c.email,"account":c.account}),
     ))
 }
@@ -177,6 +215,12 @@ fn callback(listener: TcpListener, state: &str) -> Result<String> {
 pub fn connect(store: &Store, client_id: String, client_secret: String) -> Result<Value> {
     let client_id = client_id.trim().to_owned();
     let client_secret = client_secret.trim().to_owned();
+    let (client_id, client_secret) = if client_id.is_empty() && client_secret.is_empty() {
+        let app = configured_client().ok_or("Choose a Desktop app JSON file in Settings first.")?;
+        (app.client_id, app.client_secret)
+    } else {
+        (client_id, client_secret)
+    };
     if !client_id.ends_with(".apps.googleusercontent.com") || client_secret.is_empty() {
         return Err(
             "Enter the client ID and client secret from a Google Desktop OAuth client.".into(),
@@ -247,6 +291,8 @@ pub fn connect(store: &Store, client_id: String, client_secret: String) -> Resul
         email: user["user"]["emailAddress"].as_str().unwrap_or("").into(),
     };
     save_credentials(&credential_name(&*store.lock()?)?, &creds)?;
+    #[cfg(windows)]
+    let _ = remember_client(&creds);
     let db = store.lock()?;
     let mut s = store::settings(&db)?;
     if s["driveAccount"].as_str() != Some(account) {

@@ -166,7 +166,24 @@ pub fn customers(db: &Connection) -> Result<Vec<Value>> {
     rows.map(|raw| decode(raw.map_err(error)?)).collect()
 }
 
+fn tds_points(value: &Value) -> Result<Option<i64>> {
+    if value.get("tdsRate").is_none() { return Ok(None); }
+    let invalid = "Enter a TDS percentage from 0 to 100 with up to two decimal places.";
+    let raw = value["tdsRate"].as_str().ok_or(invalid)?.trim();
+    if raw.is_empty() { return Ok(None); }
+    let (whole, fraction) = raw.split_once('.').unwrap_or((raw, ""));
+    if (whole.is_empty() && fraction.is_empty()) || fraction.len() > 2
+        || !whole.bytes().chain(fraction.bytes()).all(|c| c.is_ascii_digit()) {
+        return Err(invalid.into());
+    }
+    let units = if whole.is_empty() { 0 } else { whole.parse::<i64>().map_err(|_| invalid)? };
+    let decimals = format!("{fraction:0<2}").parse::<i64>().map_err(|_| invalid)?;
+    if units > 100 || (units == 100 && decimals > 0) { return Err(invalid.into()); }
+    Ok(Some(units * 100 + decimals))
+}
+
 pub fn save_customer(db: &Connection, mut customer: Value) -> Result<Value> {
+    tds_points(&customer)?;
     if field(&customer, "name").is_empty()
         || field(&customer, "name").len() > 250
         || customer.to_string().len() > 50_000
@@ -619,7 +636,10 @@ pub fn save_payment(db: &mut Connection, invoice: &str, mut value: Value) -> Res
     let fields = value.as_object_mut().ok_or("Invalid payment.")?;
     fields.remove("tdsPaise");
     fields.remove("tds");
-    if !tds.is_empty() {
+    if let Some(points) = tds_points(&value)? {
+        let reference = (i128::from(paise) * i128::from(points) + 5000) / 10000;
+        value["tdsPaise"] = json!(reference as i64);
+    } else if !tds.is_empty() {
         let invalid = "Enter a non-negative TDS amount with up to two decimal places.";
         if !tds.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
             return Err(invalid.into());
@@ -853,6 +873,24 @@ mod tests {
 #[cfg(test)]
 mod workflow_tests {
     use super::*;
+    #[test]
+    fn percent_uses_received_money_only() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let mut db = store.lock().unwrap();
+        let id = sample_invoice(&mut db);
+        for rate in ["-1","1.001","100.01","a",".."] {
+            assert!(save_customer(&db, json!({"name":"Demo","tdsRate":rate})).is_err());
+        }
+        let customer = save_customer(&db, json!({"name":"Demo","tdsRate":"2.5"})).unwrap();
+        assert_eq!(customer["tdsRate"], "2.5");
+        let payment = json!({"id":Uuid::new_v4().to_string(),"amount":"10.20",
+            "date":"2020-01-01","method":"UPI","tdsRate":"2.5","tds":"88"});
+        save_payment(&mut db, &id, payment.clone()).unwrap();
+        save_payment(&mut db, &id, payment).unwrap();
+        assert_eq!(payments(&db, &id).unwrap()[0]["tdsPaise"], 26);
+        assert_eq!(invoices(&db).unwrap()[0].balance, 10780);
+    }
+
     #[test]
     fn tds_is_optional_reference_only() {
         let store = Store::open(Path::new(":memory:")).unwrap();

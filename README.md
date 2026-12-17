@@ -36,7 +36,7 @@ The date menu starts on **All dates**. Click a summary or payment tab, search an
 
 In **Settings → UPI payments**, enter the business UPI ID and payee name from its payment app, then save. In the invoice editor, choose **Notes → Print a payment QR → UPI**. The printed QR contains a UPI payment request with the invoice amount, number and INR currency. Scan a test invoice and confirm the recipient and amount before sharing it. For an older custom Standard template, load the current Standard A4 preset in Layout editor to add its payment QR section.
 
-Click an invoice's status in the register, confirm the receipt in your bank or UPI app and choose **Record payment**. The optional **TDS** field is for reference only. For a ₹10,000 invoice, recording ₹9,800 received and ₹200 TDS leaves ₹200 outstanding. An issued invoice becomes Partial when partly paid and Paid once fully received. With an outstanding balance, it becomes Overdue the day after its due date. To correct an entry, remove it in Payment history and record the right amount. These are local bookkeeping records. Payment confirmation comes from the business’s bank or payment provider.
+Click an invoice's status in the register, confirm the receipt in your bank or UPI app and choose **Record payment**. Set **Customers → Edit → Default TDS (%)** or leave it blank. The payment form accepts ₹ or % for each receipt. Percentages use the amount received, rounded to the nearest paise. A 2% default on ₹9,800 gives ₹196. Switch to ₹ to enter an exact amount or clear the field for that payment. Existing history and customer defaults stay unchanged by overrides. The optional **TDS** field is for reference only. For a ₹10,000 invoice, recording ₹9,800 received and ₹200 TDS leaves ₹200 outstanding. An issued invoice becomes Partial when partly paid and Paid once fully received. With an outstanding balance, it becomes Overdue the day after its due date. To correct an entry, remove it in Payment history and record the right amount. These are local bookkeeping records. Payment confirmation comes from the business’s bank or payment provider.
 
 ## Help and backups
 
@@ -67,8 +67,12 @@ Build a Windows x64 installer with `npm run tauri -- build`. The setup executabl
 
 ## Configure Google Drive
 
-1. In your Google Cloud project, enable the Google Drive API and configure the OAuth consent screen. If the app is in testing, add the Google account you want to use as a test user.
-2. Create an OAuth client of type **Desktop app**. In Invoicer In, open **Settings → Google Drive** and choose the downloaded Desktop client JSON, or enter its client ID and secret.
+Once configured, select **Local only → Connect Google Drive** and approve access in the browser. The first successful sign-in saves just the app registration for reuse in Windows Credential Manager across profiles on that Windows account. Disconnect removes the profile token. To change registration, expand the desktop setup section while disconnected. Each business signs in separately.
+
+For a preconfigured distribution, set INVOICER_DESKTOP_CLIENT_ID and INVOICER_DESKTOP_CLIENT_SECRET in the local build environment before building. Use only a Desktop app registration intended for public distribution. Desktop application credentials can be extracted. Never use a web client secret or commit JSON files or tokens. For a standard build, configure once per Windows account as follows.
+
+1. In your [Google Cloud project](https://console.cloud.google.com/apis/library/drive.googleapis.com), enable the Google Drive API and configure the OAuth consent screen. If the app is in testing, add the Google account you want to use as a test user.
+2. Create an [OAuth client](https://console.cloud.google.com/auth/clients) of type **Desktop app**. In Invoicer In, open **Settings → Google Drive** and choose the downloaded Desktop client JSON, or enter its client ID and secret.
 3. Select **Connect Google Drive**, then grant access in the system browser. Once connected, enable **Automatically upload newly issued invoices** and save the settings.
 4. Issue a fictional test invoice, check that it reaches **Uploaded** in the register, and check the file's permissions in Drive. **Drive link** copies the existing URL. **Share** explicitly changes the selected file to anyone-with-the-link read access. Remove that permission in Drive to revoke it.
 

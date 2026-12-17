@@ -99,3 +99,16 @@
 .pay-history td:nth-child(4)::before{content:"Received"}
 .pay-history td:nth-child(5)::before{content:"TDS"}
 .pay-history td:nth-child(3){align-self:center;color:var(--muted)}}
+
+#tds-control{min-width:0}
+.tds-entry{position:relative}
+#payment-form .tds-entry input{padding-right:90px}
+.tds-switch{position:absolute;bottom:5px;right:5px;display:flex;gap:2px;padding:2px;border-radius:8px;background:var(--surface-raised)}
+#payment-form .tds-switch button{height:29px;min-height:0;width:33px;padding:0;border:none;box-shadow:none;border-radius:6px;background:transparent;color:var(--muted)}
+#payment-form .tds-switch button[aria-pressed=true]{background:var(--accent);color:var(--accent-text)}
+#tds-result,.tds-value small{display:block;color:var(--muted);font-size:12px;margin-top:5px}
+#tds-result.invalid{color:var(--hot)}
+#drive-form summary{cursor:pointer;color:var(--accent-ink);font-weight:600;padding-block:10px}
+#drive-form .field{margin-block:10px;min-width:0}
+#drive-form input{max-width:100%}
+@media(max-width:760px){.tds-switch{bottom:3px}}
