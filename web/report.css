@@ -1,0 +1,31 @@
+.report-heading{margin:4px 0 22px}
+.report-heading h1{font-size:29px;letter-spacing:-1.2px;line-height:1.2}
+.report-heading p{color:var(--muted);margin:7px 0 0;font-size:14px}
+#summary-form{display:grid;grid-template-columns:minmax(360px,.92fr) minmax(330px,1.08fr);padding:0;gap:0;overflow:hidden;max-width:1250px;margin:0 auto}
+#summary-form .report-controls{gap:18px;padding:26px 28px}
+#summary-form .report-pick{align-items:center;padding:12px 14px;gap:12px}
+#summary-form .report-pick>.ico{margin-left:auto;flex:none;color:var(--muted);width:20px;height:20px}
+#summary-form .report-pick:has(input:checked)>.ico{color:var(--accent-ink)}
+#summary-form .report-detail span{font-weight:600}
+#summary-form .report-detail small{font-weight:400;margin-top:3px}
+#summary-form .report-side{padding:28px 22px;background:radial-gradient(ellipse at top right,var(--accent-soft),transparent 85%),var(--surface-raised)}
+#summary-form .report-side .sheet{max-width:365px;min-height:423px;padding:24px 26px;border-radius:7px}
+#summary-form #report-preview .sheet-customer{color:#006d67;font-weight:600;margin:6px 0;overflow-wrap:anywhere}
+#summary-form #report-preview .sheet-count{margin:10px 0}
+#summary-form .report-period .field{min-width:0}
+#summary-form .report-period input{max-width:100%}
+#statement-customer[hidden]{display:none}
+#statement-customer select{min-width:0;max-width:100%;text-overflow:ellipsis}
+@media(max-width:1100px),(max-height:760px){
+ #summary-form .report-controls{padding:20px;gap:14px}
+ #summary-form .report-pick{padding:9px 12px}
+ .report-heading{margin:0 0 16px}
+ #summary-form .report-side{padding:18px}
+ #summary-form .report-side .sheet{padding:17px}
+}
+@media(max-width:810px){
+ #summary-form{grid-template-columns:minmax(0,1fr)}
+ #summary-form .report-side{border-left:0;border-top:1px solid var(--border)}
+}
+
+#summary-form .report-tds-note{display:block;font-size:11px;color:#486371;line-height:1.45;margin-top:9px}

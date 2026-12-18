@@ -1,0 +1,137 @@
+.pay-overview{position:relative;isolation:isolate;display:grid;grid-template-columns:1.24fr repeat(3,minmax(0,1fr));align-items:center;overflow:hidden;border-radius:21px;color:white;padding-block:24px;background:radial-gradient(ellipse 84% 137% at 78% 132%,color-mix(in srgb,var(--bloom) 40%,transparent),transparent 80%),linear-gradient(110deg,var(--back-start),var(--back-mid) 58%,var(--back-end));box-shadow:0 7px 19px -10px color-mix(in srgb,var(--back-mid) 39%,transparent)}
+.pay-overview .waves{position:absolute;right:-4%;bottom:-26%;top:auto;left:auto;pointer-events:none;width:77%;height:86%;color:#fff;opacity:.35;z-index:-1}
+.pay-detail,.pay-stat{padding:0 clamp(18px,2.1vw,34px);overflow-wrap:anywhere;min-width:0}
+.pay-detail div,.pay-stat span{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pay-detail h1{font-size:23px;letter-spacing:-.8px;line-height:1.24;color:inherit}
+.pay-detail .paymentTag{font-weight:600;font-size:11px;padding:4px 8px;border-radius:7px;display:inline-flex;align-items:center;background:#ffffff20;color:white;gap:5px;border:1px solid #ffffff24}
+.pay-detail .paymentTag.Partial{color:#fff3cb;background:#ffcb551d;border-color:#f9ca544d}
+.pay-detail .paymentTag.Paid{color:#c1ffec;background:#4fe1ac20}
+.pay-detail .paymentTag.Overdue{color:#ffe8e3;background:#ff926c26}
+.pay-detail .paymentTag::before{display:none}
+.pay-detail .paymentTag svg{width:12px;height:12px}
+.pay-detail strong{display:block;font-weight:500;margin:7px 0 2px;font-size:14px}
+.pay-detail>span{font-size:12px;color:#ffffffe0}
+.pay-stat{border-left:1px solid #ffffff33;padding-block:5px;display:grid;gap:6px}
+.pay-stat span{font-weight:500;font-size:13px;gap:8px;color:#fffffff2}
+.pay-stat .ico{width:17px;height:17px}
+.pay-stat:nth-child(3) .ico{color:#98ffe0}
+.pay-stat:nth-child(4) .ico{color:#ffdf96}
+.pay-stat strong{font-weight:600;font-size:clamp(19px,1.95vw,32px);font-variant-numeric:normal;letter-spacing:-.85px}
+:root[data-visual-mode] .workspace .pay-entry,:root[data-visual-mode] .workspace .pay-history{padding:22px 24px;margin:18px 0 0;background:var(--cardtone);box-shadow:var(--shadow-lg);border:1px solid var(--frame)}
+.pay-head,.pay-foot,.pay-foot small{display:flex;align-items:center;gap:10px}
+.pay-head h2{font-size:18px;font-weight:650}
+.pay-entry .pay-head span{color:var(--muted);font-size:12px;margin-left:auto}
+#payment-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px 20px;margin:21px 0 22px}
+#payment-form .field{gap:6px;grid-column:auto}
+#payment-form .field>span{font:500 13px Inter;letter-spacing:-.15px;color:var(--sidebar-text)}
+#payment-form .field :is(input,select,textarea){font:400 14px Inter;min-width:0;width:100%;height:43px;min-height:43px;border-radius:10px;padding:11px 13px}
+#payment-form .field textarea{resize:vertical}
+#payment-form .field :is(input,textarea)::placeholder{color:var(--muted);font-size:13px}
+#payment-form [name=amount],#payment-form [name=tds]{font-weight:550}
+#payment-form [aria-invalid=true]{border-color:var(--hot)}
+.pay-foot{justify-content:space-between;border-top:1px solid var(--border);padding-top:18px}
+.pay-foot small{font-size:12px;color:var(--muted);gap:7px}
+.pay-foot .ico{width:17px;height:17px}
+.pay-foot .primary{font-weight:600;border-radius:11px;padding:10px 18px;min-height:42px;font-size:13px;flex:none;box-shadow:0 3px 8px -5px var(--accent)}
+.pay-history .pay-head{padding-bottom:17px}
+.pay-head button{margin-left:auto;border-radius:9px;font-size:12px;font-weight:500;min-height:33px}
+.pay-head button svg{width:15px;height:15px}
+.pay-history .table-wrap{margin:0 -24px -22px}
+.pay-history th:first-child,.pay-history td:first-child{padding-left:24px}
+.pay-history th:last-child,.pay-history td:last-child{padding-right:24px;text-align:right}
+.pay-history th{font-size:12px;font-weight:500}
+.pay-history td{font-size:13.5px;letter-spacing:-.18px}
+.pay-history :is(td,th).money{text-align:right}
+.pay-history td.money{font-weight:600}
+.pay-history td.tds-value{color:var(--figure)}
+.pay-history td:nth-child(3){max-width:22vw;overflow-wrap:anywhere;white-space:normal}
+.pay-history button.danger{font-size:12px;border:0;background:transparent;font-weight:500;padding:5px 0;min-height:28px}
+.pay-history button.danger:hover{text-decoration:underline}
+@media(max-width:1170px){
+.pay-detail,.pay-stat{padding-inline:16px}
+.pay-detail h1,.pay-stat strong{font-size:20px}}
+@media(max-width:880px){
+.pay-detail,.pay-stat{padding-inline:12px}
+.pay-detail h1{font-size:18px}
+.pay-detail strong,.pay-stat span{font-size:12px}
+.pay-overview{grid-template-columns:1.35fr repeat(3,minmax(0,1fr));padding-block:18px}
+.pay-stat strong{font-size:17px}
+.pay-stat .ico{display:none}
+.pay-head h2{font-size:16.5px}
+#payment-form{grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;margin-block:16px}
+.pay-history th,.pay-history td{font-size:12px;padding:10px 6px}
+.pay-history td:nth-child(3){max-width:11vw}
+.pay-detail .paymentTag{font-size:10px;padding:3px 6px}
+.pay-detail .paymentTag svg{display:none}
+.pay-detail div{gap:5px}}
+@media(max-width:679px){
+.pay-overview{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 0}
+.pay-detail{grid-column:1/-1;display:flex;gap:6px 10px;align-items:center;flex-wrap:wrap}
+.pay-detail strong{margin:0}
+.pay-stat{padding:0 8px;gap:3px}
+.pay-stat:nth-child(2){border-left:none}
+.pay-stat strong{font-size:clamp(12px,3.65vw,17px);letter-spacing:-.5px}
+.pay-stat span{font-size:11px}
+:root[data-visual-mode] .workspace .pay-entry,:root[data-visual-mode] .workspace .pay-history{padding:15px 13px;margin-top:12px;border-radius:15px}
+.pay-entry .pay-head,.pay-foot{flex-wrap:wrap;gap:5px}
+.pay-entry .pay-head span{margin-left:0;font-size:11.5px}
+.pay-foot .primary{margin-top:7px;width:100%}
+#payment-form{gap:12px}
+#payment-form .field>span{font-size:12px}
+#payment-form .field :is(input,select,textarea){font-size:13px;padding:9px;height:39px;min-height:39px}
+.pay-history .table-wrap{margin:0 -13px -15px}
+.pay-history :is(th,td):first-child{padding-left:12px}
+.pay-history :is(th,td):last-child{padding-right:12px}
+.pay-history th,.pay-history td{font-size:11px}
+.pay-history td:nth-child(3){min-width:75px}
+.pay-head{gap:6px}.pay-head button{padding:6px;font-size:11px}}
+@media(max-width:365px){.pay-history .numcount,.pay-history .pay-head button svg{display:none}}
+@media(max-width:510px){
+.pay-history table,.pay-history tbody{display:block}
+.pay-history thead{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+.pay-history tbody tr{display:grid;grid-template-columns:1fr 1fr;gap:10px 7px;padding:13px;border-top:1px solid var(--border)}
+.pay-history tbody tr td{padding:0!important;border:none;max-width:none;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:12px}
+.pay-history tr td:nth-child(even){text-align:right}
+.pay-history tr td:nth-child(4){grid-area:1/1;text-align:left}
+.pay-history tr td:nth-child(5){grid-area:1/2}
+.pay-history tbody td.money{font-size:14px}
+.pay-history td.money::before{display:block;color:var(--muted);font-size:11px;font-weight:500}
+.pay-history td:nth-child(4)::before{content:"Received"}
+.pay-history td:nth-child(5)::before{content:"TDS"}
+.pay-history td:nth-child(3){align-self:center;color:var(--muted)}}
+
+#tds-control{min-width:0}
+.tds-entry{position:relative}
+#payment-form .tds-entry input{padding-right:90px}
+.tds-switch{position:absolute;bottom:5px;right:5px;display:flex;gap:2px;padding:2px;border-radius:8px;background:var(--surface-raised)}
+#payment-form .tds-switch button{height:29px;min-height:0;width:33px;padding:0;border:none;box-shadow:none;border-radius:6px;background:transparent;color:var(--muted)}
+#payment-form .tds-switch button[aria-pressed=true]{background:var(--accent);color:var(--accent-text)}
+#tds-result,.tds-value small{display:block;color:var(--muted);font-size:12px;margin-top:5px}
+#tds-result.invalid{color:var(--hot)}
+#drive-form summary{cursor:pointer;color:var(--accent-ink);font-weight:600;padding-block:10px}
+#drive-form .field{margin-block:10px;min-width:0}
+#drive-form input{max-width:100%}
+@media(max-width:760px){.tds-switch{bottom:3px}}
+
+.cloud-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(285px,100%),1fr));gap:14px;margin-top:16px}
+.cloud-tools>div{padding:18px;border:1px solid var(--border);background:var(--surface-raised);border-radius:14px}
+.cloud-tools .actions,#drive-settings .actions{flex-wrap:wrap;justify-content:flex-start}
+#drive-settings .cardhead{flex-wrap:wrap;gap:12px}
+#drive-settings .muted{font-size:13px;line-height:1.5;margin-block:10px}
+#drive-settings .toggle{margin-block:12px}
+#cloud-progress:not(:empty){margin-top:15px;color:var(--accent-ink);font-weight:600}
+.cloud-version{display:flex;align-items:center;justify-content:space-between;gap:15px;overflow-wrap:anywhere;border-bottom:1px solid var(--border);padding:15px 0}
+.cloud-version small{display:block;color:var(--muted);margin-top:4px}
+#cloud-history{max-height:390px;overflow:auto}
+
+.pay-history .receipt-actions button{font-size:12px;padding:5px 8px;min-height:30px}
+.pay-history .receipt-actions button+button{margin-left:6px}
+#payment-form.tds-correction{grid-template-columns:repeat(2,minmax(0,1fr));max-width:670px}
+#payment-form.tds-correction input[readonly]{color:var(--muted);background:var(--surface-raised)}
+@media(max-width:780px){.pay-history .receipt-actions button{display:block;margin-left:auto!important}.pay-foot .actions{flex-wrap:nowrap}}
+@media(max-width:480px){#payment-form.tds-correction{grid-template-columns:minmax(0,1fr)}.pay-foot .actions .primary{width:auto;margin:0}}
+.driveicon .qr-ready{font-size:10.5px;font-weight:650;white-space:nowrap;color:var(--figure)}
+
+.tds-next{min-width:0}
+#payment-form .tds-next [data-action=next-tds]{color:var(--accent-ink);padding:4px 0;font-size:12px;min-height:0;background:none;border:none;box-shadow:none;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+#tds-pending{display:block;font-size:11px;color:var(--muted);line-height:1.4}
