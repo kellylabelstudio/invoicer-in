@@ -778,6 +778,9 @@ pub fn restore_from(db: &mut Connection, path: &Path, safety: &Path) -> Result<(
         return Err("The backup contains inconsistent invoice records.".into());
     }
     preferences["driveAuto"] = json!(false);
+    preferences["driveDaily"] = json!(false);
+    preferences["driveAccount"] = settings(db)?["driveAccount"].clone();
+    candidate.execute("DELETE FROM workspace_meta WHERE key IN ('driveLast','driveError','driveRetry')",[]).map_err(error)?;
     set_settings(&candidate, &preferences)?;
     candidate.execute("UPDATE uploads SET status='Paused',message='Restored backup. Reconnect Drive before uploading.' WHERE status IN ('Queued','Retrying','Uploading','Failed')",[]).map_err(error)?;
     backup_to(db, safety)?;

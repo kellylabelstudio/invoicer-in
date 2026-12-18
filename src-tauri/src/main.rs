@@ -68,7 +68,7 @@ fn save_settings(data: Data<'_>, value: Value) -> Result<Value> {
     let db = data.lock()?;
     let current = store::settings(&db)?;
     let auto = value["driveAuto"].as_bool().unwrap_or(false);
-    if auto
+    if (auto || value["driveDaily"].as_bool().unwrap_or(false))
         && (current["driveAccount"].is_null()
             || drive::status(&db)?["account"] != current["driveAccount"])
     {
@@ -80,6 +80,7 @@ fn save_settings(data: Data<'_>, value: Value) -> Result<Value> {
         "irp",
         "template",
         "driveAuto",
+        "driveDaily",
         "payment",
         "savedTemplates",
     ] {
@@ -363,6 +364,25 @@ async fn backup(app: AppHandle, data: Data<'_>) -> Result<bool> {
 }
 
 #[tauri::command]
+fn cloud_info(data: Data<'_>) -> Result<Value> {
+    drive::cloud::info(&*data.lock()?)
+}
+
+#[tauri::command]
+async fn cloud_action(app: AppHandle, data: Data<'_>, gate: State<'_, DriveGate>,
+    action: String, id: String) -> Result<Value> {
+    let data = Arc::clone(data.inner());
+    let gate = Arc::clone(&gate.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = gate.try_lock().map_err(|_| "Drive is busy. Retry when the current transfer finishes.")?;
+        let profile = profiles::identifier(&*data.lock()?)?.to_owned();
+        let safety = app.path().app_local_data_dir().map_err(|e|e.to_string())?
+            .join("backups").join(profile).join(format!("before-restore-{}.sqlite",uuid::Uuid::new_v4()));
+        drive::cloud::run(&data,&action,&id,&safety)
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
 fn drive_status(data: Data<'_>) -> Result<Value> {
     drive::status(&*data.lock()?)
 }
@@ -620,6 +640,8 @@ fn main() {
             import_legacy,
             backup,
             drive_status,
+            cloud_action,
+            cloud_info,
             drive_connect,
             drive_disconnect,
             drive_retry,

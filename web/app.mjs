@@ -571,6 +571,53 @@ function layoutView() {
       <div class="grid">${freightColumns.map(([key,label,ratio])=>field(key,label,template.columns?.[key]??(ratio*100).toFixed(1),'number','min="2" max="60" step="0.1"')).join('')}</div></section>`:''}
     </div></div>`;
 }
+async function refreshCloudInfo(){
+  const node=q('#cloud-last');
+  if(!node)return;
+  try{
+    const info=await invoke('cloud_info');
+    if(!node.isConnected)return;
+    node.textContent='Last successful Drive backup · '+(info.last?new Date(info.last).toLocaleString():'None from this workspace yet');
+    if(info.error)node.textContent+=' · '+info.error;
+    const count=q('#cloud-count');
+    count.textContent=`${info.uploaded} uploaded · ${info.pending} pending · ${info.failed} need attention · ${info.local} local only · ${info.missing} without PDFs`;
+    if(info.issue)count.textContent+=' · '+info.issue;
+  }catch(err){node.textContent=text(err.message??err);}
+}
+
+async function cloudAction(action,id,button){
+  const message=q('#cloud-progress'),history=q('#cloud-history');
+  if(!message||!history||state.locked)return;
+  if(action==='restore'&&!await confirm('Replace '+currentBook().name+'?',
+    'Restore '+button.dataset.filename+' from this Google account? This replaces the active workspace and discards unsaved settings. A local safety copy will be saved first. Automatic uploads and daily backups will pause.','Restore workspace'))return;
+  if(action==='backup'&&!await confirm('Back up this workspace?',
+    'Upload the saved records and settings for '+currentBook().name+' to '+(state.drive.email||'the connected Google account')+'? The database has no app-level encryption.','Back up now'))return;
+  state.locked=true;
+  const form=q('#settings-form');
+  form.inert=true;
+  message.textContent=({backup:'Uploading and checking the workspace…',queue:'Checking saved PDFs…',history:'Loading backup history…',restore:'Checking the backup and saving a safety copy…'})[action];
+  try{
+    if(action==='restore'||action==='backup')await persistDraft();
+    const result=await invoke('cloud_action',{action,id:id||''});
+    if(action==='queue'){
+      message.textContent=`${result.queued} queued. ${result.missing} without saved PDFs. ${result.other} linked to another account. Keep this business open to finish uploads.`;
+    }else if(action==='backup'){
+      message.textContent='Workspace backup verified and saved in Drive.';
+      history.replaceChildren();
+    }else if(action==='history'){
+      message.textContent=result.length?'Private backups for this Google account. Check the business name before restoring.':'No private backups found for this Google account and app.';
+      history.innerHTML=result.map(item=>`<div class="cloud-version"><div><strong>${e(item.name)}</strong><small>${e(new Date(item.createdTime).toLocaleString())} · ${Math.ceil(Number(item.size)/1024).toLocaleString()} KB</small></div>
+        ${btn('cloud-restore','Restore','subtle','data-id="'+e(item.id)+'" data-filename="'+e(item.name)+'"')}</div>`).join('');
+    }else if(action==='restore'){
+      state.draft=null;
+      state.note='Drive backup restored. Previous workspace saved at '+result.safety;
+      await refresh();state.draft=await invoke('get_draft');
+      state.view='help';render();notify('Workspace restored. Automatic backups paused.');
+    }
+  }catch(err){message.textContent=text(err.message??err);}
+  finally{state.locked=false;form.inert=false;await refreshCloudInfo();}
+}
+
 function settingsView() {
   const s=state.settings;
   const connected=state.drive.connected;
@@ -594,17 +641,28 @@ function settingsView() {
     ${section('UPI payments',`<p class="muted">Use the UPI ID from your business’s payment app. Check the recipient in your UPI app before sharing an invoice.</p><div class="grid">${field('payment.upiId','Business UPI ID',s.payment?.upiId,'text','placeholder="business@bank" maxlength="320"')+field('payment.upiName','Payee name',s.payment?.upiName,'text','maxlength="100"')}</div>`, '', 'settings-upi')}
     ${section('Bank transfer QR',`<p class="notice">Optional. These details are stored on this PC and printed only when you enable the bank QR on an invoice.</p>
       <div class="grid">${paymentFields.map(([key,label])=>field('payment.'+key,label,s.payment?.[key],'text',key==='account'?'inputmode="numeric" maxlength="40" autocomplete="off"':'maxlength="75" autocomplete="off"')).join('')}</div>`)}
-    ${section('Google Drive',`<div class="meta-line"><p>${connected?`Connected${state.drive.email?' as '+e(state.drive.email):''}.`:state.drive.configured?'Choose your Google account and allow access to files created by Invoicer In.':'Set up this PC once using a Google Desktop app JSON file. No AI Studio key needed.'}</p>
+    ${section('Google Drive · Backup & Sync',`<div class="meta-line"><p>${connected?`Connected${state.drive.email?' as '+e(state.drive.email):''}.`:state.drive.configured?'Choose your Google account and allow access to files created by Invoicer In.':'Set up this PC once using a Google Desktop app JSON file. No AI Studio key needed.'}</p>
       <span class="tag ${connected?'ok':''}">${connected?'Connected':'Disconnected'}</span></div>
       ${connected?`<p class="notice">New uploads are private. Use Share on a specific invoice to turn on anyone-with-the-link access.</p>
-        ${toggle('driveAuto','Automatically upload newly issued invoices',s.driveAuto)}`:
+        ${toggle('driveAuto','Automatic invoice uploads · existing and new PDFs',s.driveAuto)}
+        ${toggle('driveDaily','Back up this workspace daily',s.driveDaily)}
+        <p class="muted">Save settings to apply both switches. Daily backups run when this business is open and online. Copies stay in Drive until you remove them.</p>
+        <div class="cloud-tools">
+          <div><strong>Invoice PDFs</strong><p id="cloud-count" class="muted"></p><p class="muted">Upload saved PDFs by financial year and month. Existing uploads stay in place. Failed, paused and outdated PDFs for this account are retried.</p>
+            ${btn('cloud-queue','Back up existing invoices','','','cloud')}</div>
+          <div><strong>Full workspace</strong><p class="muted">Includes saved invoices, drafts, customers, services, payments, TDS and settings. No app-level encryption. Keep the folder private.</p>
+          <div class="actions">${btn('cloud-backup','Back up now','primary','','cloud')}${btn('cloud-history','Backup history')}</div>
+          <p id="cloud-last" class="muted"></p></div>
+        </div>
+        <div id="cloud-progress" role="status"></div>
+        <div id="cloud-history"></div>`:
         `<details id="drive-form" ${state.drive.configured?'':'open'}><summary>${state.drive.configured?'Change desktop app registration':'One-time setup'}</summary>
-         <p class="muted">Ask your administrator for the Desktop app JSON from Google Cloud. After sign-in, Windows remembers this app registration across business profiles. Each account signs in separately.</p>
+         <p class="muted">If Google says this app has not completed verification, the project owner can add your sign-in email in Google Auth Platform → Audience → Test users for a testing project. Use the Desktop app JSON from Google Cloud. After sign-in, Windows remembers this app registration across business profiles. Each account signs in separately.</p>
          <label class="field"><span>Desktop app JSON</span><input type="file" name="driveCredentials" accept=".json,application/json"></label>
          <details><summary>Enter credentials manually</summary><div class="grid">${field('clientId','Desktop OAuth client ID','','text','autocomplete="off"')+
            field('clientSecret','Desktop OAuth client secret','','password','autocomplete="off"')}</div></details></details>
-           <p class="muted">After connecting, enable automatic uploads and save settings.</p>`}`,
-      connected?btn('disconnect','Disconnect','subtle'):btn('connect','Connect Google Drive','primary','','cloud'),'drive-settings')}
+           <p class="muted">Choose Connect &amp; upload to automatically send all saved and future invoice PDFs to the selected account. Full workspace backups are separate.</p>`}`,
+      connected?btn('disconnect','Disconnect','subtle'):btn('connect','Connect Google Drive','','','cloud')+btn('connect','Connect & upload','primary','data-id="upload"','cloud'),'drive-settings')}
     ${section('Local data',`<p class="muted">Import your Python invoice and customer history or create a copy of this workspace database.</p>
     ${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('import','Import from Python')+btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
     </div>`;
@@ -616,6 +674,7 @@ function render() {
   root.innerHTML = frame({invoices:invoicesView,draft:draftView,customers:customersView,contact:contactView,layout:layoutView,settings:settingsView,services:servicesView,service:serviceView,payments:paymentsView,report:reportView,help:helpView}[state.view]());
   paintWindowButton();
   if(state.view==='payments')showTds();
+  if(state.view==='settings')refreshCloudInfo();
   if(state.view==='report')bindReport();
   paintDisplayControls();
   paintColorControls();
@@ -1131,6 +1190,8 @@ document.addEventListener('click', async event => {
     } else if(action==='remove-logo') {
       state.settings=readSettings(document.querySelector('#settings-form'));
       delete state.settings.seller.logo;render();notify('Logo removed. Select Save settings to keep the change.');
+    } else if(action.startsWith('cloud-')) {
+      await cloudAction(action.slice(6),id,button);
     } else if(action==='connect') {
       const form=q('#settings-form');
       const clientId=form?.querySelector('[name=clientId]')?.value.trim()||'';
@@ -1152,10 +1213,11 @@ document.addEventListener('click', async event => {
       try {
         notify('Complete Google sign-in in your browser.');
         state.drive=await invoke('drive_connect',{clientId,clientSecret});
-        const settings=await invoke('get_settings');
-        if(form)state.settings={...readSettings(form),driveAccount:settings.driveAccount,driveAuto:settings.driveAuto};
+        let settings=await invoke('get_settings');
+        if(id==='upload')settings=await invoke('save_settings',{value:{...settings,driveAuto:true}});
+        if(form)state.settings={...readSettings(form),driveAccount:settings.driveAccount,driveAuto:settings.driveAuto,driveDaily:settings.driveDaily};
         else state.settings=settings;
-        render();notify('Drive connected. Automatic uploads are optional in Settings.');
+        render();notify(settings.driveAuto?'Drive connected. Invoice uploads will start automatically.':'Drive connected. Enable automatic uploads in Settings.');
         if(form)q('#drive-settings').scrollIntoView({block:'center'});
       } finally {state.locked=false;button.disabled=false;}
     } else if(action==='disconnect') {
@@ -1205,6 +1267,7 @@ async function start() {
       catch(error){notify(`Save the draft before closing. ${error.message??error}`,true);}
     });
     await connectTitlebar(desktopWindow);
+    setInterval(()=>{if(state.view==='settings'&&!state.locked)refreshCloudInfo();},12000);
     setInterval(async () => {
       if(state.view!=='invoices' || state.locked || !menu.hidden || businessPanel.open) return;
       const previous=state.invoices;

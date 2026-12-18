@@ -112,3 +112,14 @@
 #drive-form .field{margin-block:10px;min-width:0}
 #drive-form input{max-width:100%}
 @media(max-width:760px){.tds-switch{bottom:3px}}
+
+.cloud-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(285px,100%),1fr));gap:14px;margin-top:16px}
+.cloud-tools>div{padding:18px;border:1px solid var(--border);background:var(--surface-raised);border-radius:14px}
+.cloud-tools .actions,#drive-settings .actions{flex-wrap:wrap;justify-content:flex-start}
+#drive-settings .cardhead{flex-wrap:wrap;gap:12px}
+#drive-settings .muted{font-size:13px;line-height:1.5;margin-block:10px}
+#drive-settings .toggle{margin-block:12px}
+#cloud-progress:not(:empty){margin-top:15px;color:var(--accent-ink);font-weight:600}
+.cloud-version{display:flex;align-items:center;justify-content:space-between;gap:15px;overflow-wrap:anywhere;border-bottom:1px solid var(--border);padding:15px 0}
+.cloud-version small{display:block;color:var(--muted);margin-top:4px}
+#cloud-history{max-height:390px;overflow:auto}

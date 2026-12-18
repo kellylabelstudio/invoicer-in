@@ -1,3 +1,5 @@
+#[path = "cloud.rs"]
+pub mod cloud;
 use crate::invoice::Result;
 use crate::store::{self, Store};
 use crate::profiles::credential_name;
@@ -121,6 +123,7 @@ pub fn disconnect(db: &Store) -> Result<()> {
     let db = db.lock()?;
     let mut s = store::settings(&db)?;
     s["driveAuto"] = json!(false);
+    s["driveDaily"] = json!(false);
     store::set_settings(&db, &s)
 }
 
@@ -135,6 +138,9 @@ fn client() -> Result<Client> {
 fn google(response: reqwest::Result<Response>, context: &str) -> Result<Response> {
     let response =
         response.map_err(|_| format!("{context} failed. Check your network and try again."))?;
+    if context == "Drive sign-in refresh" && matches!(response.status().as_u16(),400|401) {
+        return Err("Drive authorization expired or was revoked. Disconnect and reconnect Google Drive, then retry uploads.".into());
+    }
     if response.status().is_success() {
         Ok(response)
     } else {
@@ -209,7 +215,7 @@ fn callback(listener: TcpListener, state: &str) -> Result<String> {
             return result;
         }
     }
-    Err("Google sign-in timed out. Try connecting again.".into())
+    Err("Google sign-in timed out. For a testing app, add your Google account under Google Auth Platform → Audience → Test users, then reconnect.".into())
 }
 
 pub fn connect(store: &Store, client_id: String, client_secret: String) -> Result<Value> {
@@ -297,6 +303,8 @@ pub fn connect(store: &Store, client_id: String, client_secret: String) -> Resul
     let mut s = store::settings(&db)?;
     if s["driveAccount"].as_str() != Some(account) {
         s["driveAuto"] = json!(false);
+        s["driveDaily"] = json!(false);
+        db.execute("DELETE FROM workspace_meta WHERE key IN ('driveLast','driveError','driveRetry')",[]).map_err(store::error)?;
     }
     s["driveAccount"] = json!(account);
     store::set_settings(&db, &s)?;
@@ -327,6 +335,7 @@ struct Job {
     id: Option<String>,
     number: String,
     pdf: Vec<u8>,
+    day: String,
     attempts: i64,
     account: String,
 }
@@ -337,7 +346,7 @@ fn take_job(store: &Store, account: &str) -> Result<Option<Job>> {
     let now = Utc::now().timestamp();
     let job = tx
         .query_row(
-            "SELECT u.invoice,u.file_id,i.number,i.pdf,u.attempts,COALESCE(u.account,'')
+            "SELECT u.invoice,u.file_id,i.number,i.pdf,u.attempts,COALESCE(u.account,''),i.day
          FROM uploads u JOIN invoices i ON i.id=u.invoice
          WHERE u.status IN ('Queued','Retrying','Uploading') AND u.next_at<=?1 AND u.account=?2
          ORDER BY u.next_at,i.rowid LIMIT 1",
@@ -350,6 +359,7 @@ fn take_job(store: &Store, account: &str) -> Result<Option<Job>> {
                     pdf: r.get(3)?,
                     attempts: r.get(4)?,
                     account: r.get(5)?,
+                    day: r.get(6)?,
                 })
             },
         )
@@ -373,8 +383,10 @@ fn upload(store: &Store, job: &Job) -> Result<()> {
     }
     let client = client()?;
     let token = access(&client, &creds)?;
+    let parent = cloud::invoice_folder(store,&client,&token,&job.day)?;
     let id = match &job.id {
-        Some(value) => value.clone(),
+        Some(value) if valid_id(value) => value.clone(),
+        Some(_) => return Err("Invalid reserved file ID.".into()),
         None => {
             let value = json_body(google(
                 client
@@ -402,7 +414,7 @@ fn upload(store: &Store, job: &Job) -> Result<()> {
     let boundary = format!("invoice-{}", Uuid::new_v4());
     let filename = job.number.replace('/', "-");
     let meta = json!({"id":id,"name":format!("{filename}.pdf"),"mimeType":"application/pdf",
-        "appProperties":{"invoiceDeskId":job.invoice}});
+        "parents":[parent],"appProperties":{"invoiceDeskId":job.invoice}});
     let head = format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Type: application/pdf\r\n\r\n");
     let mut body = head.into_bytes();
     body.extend_from_slice(&job.pdf);
@@ -458,9 +470,17 @@ fn upload(store: &Store, job: &Job) -> Result<()> {
 pub struct DriveGate(pub Arc<Mutex<()>>);
 
 pub fn worker(store: Arc<Store>, gate: Arc<Mutex<()>>) {
+    let mut next_check: Option<(String,Instant)> = None;
     std::thread::spawn(move || loop {
         if let Ok(_guard) = gate.try_lock() {
-            if let Ok(Some(job)) = current_credentials(&store).and_then(|creds| take_job(&store, &creds.account))
+            if let Ok(Some(job)) = current_credentials(&store).and_then(|creds| {
+                let key = credential_name(&*store.lock()?)?;
+                if !next_check.as_ref().is_some_and(|(who,when)| who==&key && *when>Instant::now()) {
+                    let _ = cloud::daily(&store,&creds);
+                    next_check = Some((key,Instant::now()+Duration::from_secs(30)));
+                }
+                take_job(&store, &creds.account)
+            })
             {
                 if let Err(message) = upload(&store, &job) {
                     let attempts = job.attempts + 1;

@@ -20,7 +20,7 @@ Extract the beta ZIP and run the setup executable. Open **Invoicer In** from the
 - **Report → Customer statement** shows one customer's activity for both dates and every day between. Choose a business with activity during the period and select **Save PDF**. Repeat for another business. Invoices and payments are selected independently by date, so a payment on an older invoice can appear by itself. The statement lists activity without calculating an opening or closing account balance. It excludes drafts and internal notes. Confirm the recipient and billing identifier before sharing. Customers are grouped by GSTIN when present, then saved customer ID and name, then billing name and address for manual entries.
 - Sales use the latest saved invoice versions. Paid and outstanding amounts use payments through the selected end date against those invoices. Receipts use payment dates, including payments for older invoices. These are separate views of the same activity. The report is a reconciliation aid and does not calculate tax payable or file a return.
 - Export a CSV invoice register, duplicate existing invoices into drafts, and create a local workspace backup.
-- Opt in to automatic Google Drive uploads of newly issued PDFs. Private uploads use a persistent retry queue. Share an individual invoice when you want anyone with its link to view it.
+- Opt in to automatic Google Drive uploads of saved and newly issued PDFs. Private uploads use a persistent retry queue. Share an individual invoice when you want anyone with its link to view it.
 
 The freight template follows the supplied SSKT layout and uses fictional data in its editor preview. Supplier names, logos, GSTINs and contacts are configured locally. In Settings, enter bank transfer details and enable the smaller bank QR on each invoice that should carry it. It encodes text for manual bank transfer. The default freight PDF has one upper-right invoice QR. To adopt the corrected preset after saving an older custom layout, load **Freight · SSKT layout** in the layout editor and select **Save layout**.
 
@@ -73,10 +73,17 @@ For a preconfigured distribution, set INVOICER_DESKTOP_CLIENT_ID and INVOICER_DE
 
 1. In your [Google Cloud project](https://console.cloud.google.com/apis/library/drive.googleapis.com), enable the Google Drive API and configure the OAuth consent screen. If the app is in testing, add the Google account you want to use as a test user.
 2. Create an [OAuth client](https://console.cloud.google.com/auth/clients) of type **Desktop app**. In Invoicer In, open **Settings → Google Drive** and choose the downloaded Desktop client JSON, or enter its client ID and secret.
-3. Select **Connect Google Drive**, then grant access in the system browser. Once connected, enable **Automatically upload newly issued invoices** and save the settings.
+3. Select **Connect Google Drive**, then grant access in the system browser. Once connected, enable **Automatic invoice uploads** and save the settings.
 4. Issue a fictional test invoice, check that it reaches **Uploaded** in the register, and check the file's permissions in Drive. **Drive link** copies the existing URL. **Share** explicitly changes the selected file to anyone-with-the-link read access. Remove that permission in Drive to revoke it.
 
 The app uses Google's `drive.file` scope, PKCE, and a loopback callback. It keeps the refresh token and desktop OAuth client details in Windows Credential Manager. The local database and backups contain invoice records and may contain Drive file IDs, so store them as business records. Google OAuth projects in external Testing mode can require periodic reconnects. See [Google's Desktop OAuth guide](https://developers.google.com/identity/protocols/oauth2/native-app).
+
+## Backup & Sync
+
+- Choose **Connect & upload** or turn on **Automatic invoice uploads** in Settings and save. This includes historical saved PDFs when the active business is open. The initial scan runs within 30 seconds. New uploads go under Invoicer In / business, April–March financial year and invoice month. Existing uploads stay in place. Records without saved PDFs and files already associated with another account are skipped. **Back up existing invoices** also retries failed, paused and outdated PDFs for this account.
+- **Back up now** saves a separate, checksum-verified SQLite snapshot of this business. Enable **Back up this workspace daily** and save to take one per local calendar day while open, including on the next launch after a missed day. Failures retry after 15 minutes. Leave the app open and check the last successful Drive backup. No automatic deletion. Monitor available Drive storage. These files contain confidential records, without app-level encryption. Keep the folders private.
+- **Backup history** lists private backups for the signed-in account and OAuth app. To recover on a new PC, use the same Desktop app registration and Google account, choose an empty destination profile and check the backup name before restoring. The app validates the download, saves a local safety copy, replaces the active business and pauses automatic uploads. Review settings before enabling them again. This is snapshot recovery, not live multi-PC editing.
+- For an External OAuth project in Testing, add the exact Google sign-in address under Google Auth Platform → Audience → Test users. Testing access to Drive normally expires after seven days. Reconnect and retry failed uploads as needed.
 
 ## Migrate from the Python app
 
