@@ -421,6 +421,17 @@ fn drive_retry(data: Data<'_>, id: String) -> Result<()> {
 }
 
 #[tauri::command]
+async fn prepare_drive_qr(data: Data<'_>, gate: State<'_, DriveGate>, id: Option<String>,
+                          number: String, day: String) -> Result<String> {
+    let data = Arc::clone(data.inner());
+    let gate = Arc::clone(&gate.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = gate.try_lock().map_err(|_| "Drive is busy. Try again when the upload finishes.")?;
+        drive::links::prepare(&data,id,&number,&day)
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
 async fn drive_link(
     data: Data<'_>,
     gate: State<'_, DriveGate>,
@@ -433,7 +444,7 @@ async fn drive_link(
         let _guard = gate
             .try_lock()
             .map_err(|_| "Drive is busy. Try again in a moment.")?;
-        drive::link(&data, &id, public)
+        drive::links::link(&data, &id, public)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -465,6 +476,16 @@ fn list_payments(data: Data<'_>, invoice: String) -> Result<Vec<Value>> {
 #[tauri::command]
 fn save_payment(data: Data<'_>, invoice: String, value: Value) -> Result<()> {
     store::save_payment(&mut *data.lock()?, &invoice, value)
+}
+
+#[tauri::command]
+fn set_next_tds(data: Data<'_>, invoice: String, value: Value) -> Result<()> {
+    store::set_next_tds(&*data.lock()?, &invoice, value)
+}
+
+#[tauri::command]
+fn update_tds(data: Data<'_>, invoice: String, id: String, value: Value) -> Result<()> {
+    store::update_tds(&mut *data.lock()?, &invoice, &id, value)
 }
 
 #[tauri::command]
@@ -614,6 +635,8 @@ fn main() {
             list_payments,
             save_payment,
             delete_payment,
+            update_tds,
+            set_next_tds,
             app_info,
             open_project_page,
             repair_start_menu,
@@ -645,6 +668,7 @@ fn main() {
             drive_connect,
             drive_disconnect,
             drive_retry,
+            prepare_drive_qr,
             drive_link
         ])
         .run(tauri::generate_context!())

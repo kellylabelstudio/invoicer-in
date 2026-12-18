@@ -27,3 +27,5 @@
  #summary-form{grid-template-columns:minmax(0,1fr)}
  #summary-form .report-side{border-left:0;border-top:1px solid var(--border)}
 }
+
+#summary-form .report-tds-note{display:block;font-size:11px;color:#486371;line-height:1.45;margin-top:9px}

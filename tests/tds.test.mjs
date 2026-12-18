@@ -30,3 +30,15 @@ test('defaults match saved identities and never guess by name alone',()=>{
   assert.equal(defaultRate({buyer:{...buyer,gstin:'gstb'}},customers),'2');
   assert.equal(defaultRate({buyer:{...buyer,gstin:'GSTC'}},customers),'');
 });
+
+test('saving edits sends only the chosen TDS field, including explicit zero or removal',async()=>{
+  const {editReceiptTds,tdsPatch}=await import('../web/tds.mjs');
+  const p=editReceiptTds({id:'cash-1',paise:980000,tdsPaise:19600,tdsRate:'2'});
+  assert.equal(p.amount,'9800.00');
+  assert.equal(p.tds,'196.00');
+  assert.deepEqual(tdsPatch(p),{tdsRate:'2'});
+  assert.deepEqual(tdsPatch({...p,tdsRate:''}),{tds:''});
+  assert.deepEqual(tdsPatch({...p,mode:'amount',tds:'125.30'}),{tds:'125.30'});
+  assert.deepEqual(tdsPatch(editReceiptTds({paise:500,tdsPaise:0})),{tds:'0.00'});
+  assert.deepEqual(tdsPatch(editReceiptTds({paise:500})),{tds:''});
+});

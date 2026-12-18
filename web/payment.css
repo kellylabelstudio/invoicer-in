@@ -123,3 +123,15 @@
 .cloud-version{display:flex;align-items:center;justify-content:space-between;gap:15px;overflow-wrap:anywhere;border-bottom:1px solid var(--border);padding:15px 0}
 .cloud-version small{display:block;color:var(--muted);margin-top:4px}
 #cloud-history{max-height:390px;overflow:auto}
+
+.pay-history .receipt-actions button{font-size:12px;padding:5px 8px;min-height:30px}
+.pay-history .receipt-actions button+button{margin-left:6px}
+#payment-form.tds-correction{grid-template-columns:repeat(2,minmax(0,1fr));max-width:670px}
+#payment-form.tds-correction input[readonly]{color:var(--muted);background:var(--surface-raised)}
+@media(max-width:780px){.pay-history .receipt-actions button{display:block;margin-left:auto!important}.pay-foot .actions{flex-wrap:nowrap}}
+@media(max-width:480px){#payment-form.tds-correction{grid-template-columns:minmax(0,1fr)}.pay-foot .actions .primary{width:auto;margin:0}}
+.driveicon .qr-ready{font-size:10.5px;font-weight:650;white-space:nowrap;color:var(--figure)}
+
+.tds-next{min-width:0}
+#payment-form .tds-next [data-action=next-tds]{color:var(--accent-ink);padding:4px 0;font-size:12px;min-height:0;background:none;border:none;box-shadow:none;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+#tds-pending{display:block;font-size:11px;color:var(--muted);line-height:1.4}

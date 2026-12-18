@@ -120,7 +120,29 @@ function party(data = {}) {
     data.gstin && `GSTIN ${data.gstin}`, [data.email, data.phone].filter(Boolean).join(' · ')].filter(Boolean);
 }
 
-export function documentPages(data, quote, template, qr, measure, { strict = false, paymentQr } = {}) {
+// A signed IRP code must remain intact. Use a spare payment slot or a free
+// area of the freight form, falling back to a separate sheet for tight layouts.
+export function documentPages(data, quote, template, qr, measure, opts = {}) {
+  const pages=invoicePages(data,quote,template,qr,measure,opts);
+  if(!data.includeDriveQr || !data.signedQr?.trim() || !opts.viewerQr?.length)return pages;
+  const b=template.blocks,slot=b.paymentQr;
+  const free=box=>box.x>=5 && box.y>=5 && box.x+box.w<=template.width-5 && box.y+box.h<=template.height-5 &&
+    Object.values(b).every(v=>box.x>=v.x+v.w+2||box.x+box.w<=v.x-2||box.y>=v.y+v.h+2||box.y+box.h<=v.y-2);
+  const candidate={x:(b.totals?.x??0)+92,y:(b.totals?.y??0)+(b.totals?.h??0)+4,w:90,h:89};
+  let box=!opts.paymentQr?.length && slot?.w>=70 && slot.h>=73?slot:
+    template.kind==='freight' && b.totals && free(candidate)?candidate:null;
+  if(!box) {
+    const x=template.width/2,y=template.height/2;
+    pages.push([{type:'text',x:x-67,y:y-89,value:'Digital copy',size:17,color:'#103946'},
+      {type:'text',x:x-67,y:y-66,value:'Invoice '+data.number,size:10,color:'#103946'}]);
+    box={x:x-67,y:y-50,w:134,h:145};
+  }
+  const side=Math.min(box.w,box.h-10),label='Open invoice PDF';
+  pages.at(-1).push({type:'qr',x:box.x+(box.w-side)/2,y:box.y,w:side,h:side,value:opts.viewerQr},
+    {type:'text',x:box.x+(box.w-measure(label,7))/2,y:box.y+side+7,value:label,size:7,color:'#103946'});
+  return pages;
+}
+function invoicePages(data, quote, template, qr, measure, { strict = false, paymentQr } = {}) {
   if (strict) checkTemplate(template);
   if (template.kind === 'freight') {
     return freightPages(data, quote, template, qr, paymentQr, measure, strict, {wrap,amount,indianWords,displayDate,validLogo});
@@ -254,7 +276,7 @@ export function documentPages(data, quote, template, qr, measure, { strict = fal
         `Invoice total: ${amount(t.total)}`
       ]);
       frame(b.qr);
-      const label = data.signedQr ? 'Official IRP signed QR' : b.qr.label;
+      const label = data.signedQr?.trim() ? 'Official IRP signed QR' : data.includeDriveQr ? 'Open invoice PDF' : b.qr.label;
       const labelWidth = measure(label,b.qr.size);
       if (strict && labelWidth > b.qr.w - 8) throw new Error('Enlarge the QR section so its label fits.');
       text(b.qr.x+Math.max(4,(b.qr.w-labelWidth)/2), b.qr.y+b.qr.size+2, label, b.qr.size, b.qr.color);
@@ -313,7 +335,7 @@ export function toSvg(template, ops, editor = false, selected = '', snap = false
 }
 
 const rgbValues = hex => [1,3,5].map(i => parseInt(hex.slice(i,i+2),16)/255);
-export async function makePdf({ pdfLib, fontkit, fontBytes, data, quote, template, qr, paymentQr }) {
+export async function makePdf({ pdfLib, fontkit, fontBytes, data, quote, template, qr, paymentQr, viewerQr }) {
   const { PDFDocument, rgb } = pdfLib;
   const color = hex => rgb(...rgbValues(hex));
   const pdf = await PDFDocument.create();
@@ -324,7 +346,7 @@ export async function makePdf({ pdfLib, fontkit, fontBytes, data, quote, templat
     italic:await pdf.embedFont(pdfLib.StandardFonts.HelveticaOblique)
   } : {};
   const face=(value,style)=>styles[style] && /^[\u0020-\u007e\u00a0-\u00ff]*$/.test(value) ? styles[style] : font;
-  const pages = documentPages(data, quote, template, qr, (value, size, style) => face(value,style).widthOfTextAtSize(value,size), {strict:true,paymentQr});
+  const pages = documentPages(data, quote, template, qr, (value, size, style) => face(value,style).widthOfTextAtSize(value,size), {strict:true,paymentQr,viewerQr});
   const logo = data.seller?.logo;
   const image = validLogo(logo)
     ? await (logo.startsWith('data:image/png;') ? pdf.embedPng(logo) : pdf.embedJpg(logo)) : null;
@@ -350,7 +372,7 @@ export async function makePdf({ pdfLib, fontkit, fontBytes, data, quote, templat
 }
 
 export function qrPayload(data, totals) {
-  return data.signedQr?.trim() || `GST INVOICE SUMMARY\nInvoice: ${data.number || 'Draft'}\nDate: ${displayDate(data.date)}\nTotal: INR ${((totals.total ?? 0)/100).toFixed(2)}`;
+  return data.signedQr?.trim() || (data.includeDriveQr && data.driveQrLink) || `GST INVOICE SUMMARY\nInvoice: ${data.number || 'Draft'}\nDate: ${displayDate(data.date)}\nTotal: INR ${((totals.total ?? 0)/100).toFixed(2)}`;
 }
 
 export function csvRegister(rows) {

@@ -30,15 +30,15 @@ function money(value) {
   return value;
 }
 
-const totals=()=>({taxable:0,cgst:0,sgst:0,utgst:0,igst:0,cess:0,tax:0,total:0,paid:0,balance:0});
+const totals=()=>({taxable:0,cgst:0,sgst:0,utgst:0,igst:0,cess:0,gst:0,total:0,paid:0,tds:0,balance:0});
 const add=(sum,line)=>{
   for(const key in sum)sum[key]=money(sum[key]+money(line[key]??0));
 };
 function split(line,regime) {
   const {taxable,cgst,sgst,igst,cess,total}=line;
-  const tax=money(cgst)+money(sgst)+money(igst)+money(cess);
-  if(money(taxable)+tax!==money(total))throw Error('The tax breakdown does not match the saved amount.');
-  return {taxable,cgst,sgst:regime==='utgst'?0:sgst,utgst:regime==='utgst'?sgst:0,igst,cess,tax,total};
+  const gst=money(money(cgst)+money(sgst)+money(igst));
+  if(money(taxable)+gst+money(cess)!==money(total))throw Error('The tax breakdown does not match the saved amount.');
+  return {taxable,cgst,sgst:regime==='utgst'?0:sgst,utgst:regime==='utgst'?sgst:0,igst,cess,gst,total};
 }
 function group(rows,key,info,amounts) {
   if(!rows.has(key))rows.set(key,{...info,count:0,sums:totals()});
@@ -51,7 +51,7 @@ export function summarize({invoices,receipts},from,to) {
   checkPeriod(from,to);
   const customers=new Map(), codes=new Map(), sums=totals(), methods=new Map();
   const bills=[], payments=[];
-  let received=0,other=0,overdue=0,open=0,late=0,reverse=0,lines=0;
+  let received=0,tds=0,other=0,overdue=0,open=0,late=0,reverse=0,lines=0;
   for(const row of invoices) {
     if(row.date<from||row.date>to)continue;
     const {data:d,quote,number,date,paid,total}=row;
@@ -75,8 +75,11 @@ export function summarize({invoices,receipts},from,to) {
     if(total!==amounts.total||Object.keys(amounts).some(k=>amounts[k]!==check[k]))
       throw Error('Review the saved totals for '+number+'.');
     amounts.paid=paid;amounts.balance=balance;
+    // This is the invoice-date view through the end date. Receipt totals below
+    // use payment dates and can include TDS relating to earlier invoices.
+    amounts.tds=money(row.tdsPaise??0);
     add(sums,amounts);
-    group(customers,JSON.stringify([buyer,gstin]),{buyer,gstin},amounts);
+    group(customers,account(row).key,{buyer,gstin},amounts);
     bills.push({...row,buyer,gstin,items,sums:amounts,
       status:!balance?'Paid':pastDue?'Overdue':paid?'Partial':'Unpaid'});
   }
@@ -84,11 +87,12 @@ export function summarize({invoices,receipts},from,to) {
     if(p.date<from||p.date>to)continue;
     const value=money(p.paise),method=p.method||'Other';
     received=money(received+value);
+    tds=money(tds+money(p.tdsPaise??0));
     if(p.invoiceDate<from||p.invoiceDate>to)other+=value;
     methods.set(method,(methods.get(method)||0)+value);
     payments.push(p);
   }
-  return {from,to,sums,bills,payments,methods:[...methods],received,other,open,overdue,late,reverse,lines,
+  return {from,to,sums,bills,payments,methods:[...methods],received,tds,other,open,overdue,late,reverse,lines,
     customers:[...customers.values()].sort((a,b)=>b.sums.total-a.sums.total),codes:[...codes.values()]};
 }
 

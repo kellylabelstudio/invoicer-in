@@ -40,3 +40,16 @@ export function paymentPayload(form){
     return {...payment,tdsRate:tdsRate.trim(),tds:withholding(payment.amount,tdsRate)};
   return {...payment,tds:mode==='amount'?tds:''};
 }
+
+// Reopen a saved receipt using its actual paise, never the invoice balance.
+export function editReceiptTds(receipt) {
+  const decimal=paise=>String(Math.floor(paise/100))+'.'+String(paise%100).padStart(2,'0');
+  const tdsRate=String(receipt.tdsRate??'');
+  return {id:receipt.id,amount:decimal(receipt.paise),tdsRate,mode:tdsRate?'percent':'amount',
+    tds:receipt.tdsPaise==null?'':decimal(receipt.tdsPaise)};
+}
+
+export function tdsPatch(form) {
+  const {tdsRate,tds}=paymentPayload(form);
+  return tdsRate?{tdsRate}:{tds};
+}

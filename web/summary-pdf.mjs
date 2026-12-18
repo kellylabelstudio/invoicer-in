@@ -103,8 +103,8 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
     y+=26;
   }
   function metric(title,value,x,w) {
-    put(title,x,y+14,9,'#ACDDD6',true);
-    put(money(value),x,y+32,16,white,false,'left',w-14);
+    put(title,x,y+13,8.4,'#ACDDD6',true);
+    put(money(value),x,y+27,15,white,false,'left',w-14);
   }
   function ledger(x,top,width,title,rows) {
     put(title,x,top,13,ink,true);
@@ -118,72 +118,67 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
     }
   }
   begin(true);
+  put(title,L,y,23,ink,true);
+  put('All amounts in INR',R,y+10,9,mid,false,'right');y+=33;
   if(r.customer){
-    put(title,L,y,24,ink,true);
-    put('All amounts in INR',R,y+11,9,mid,false,'right');y+=36;
-    put(r.customer.name,L,y,15,teal,true);y+=22;
+    put(r.customer.name,L,y,14,teal,true);y+=20;
     const identity=join([r.customer.gstin&&'GSTIN  '+r.customer.gstin,r.customer.address]);
-    if(identity){put(identity,L,y,9,mid);y+=18;}
-    y+=6;
-    rect(L,y,A,68,navy);
-    metric('INVOICED',s.total,L+14,A/3);
-    metric('INCLUDED TAX AND CESS',s.tax,L+14+A/3,A/3);
-    metric('RECEIVED',r.received,L+14+2*A/3,A/3);
-    y+=81;
-    put('Invoices use the issue date. Receipts use the payment date and can include payments for earlier invoices.',L,y,9,mid);
-    y+=30;
-    const activity=r.activity.map(({date:day,bill:b,payment:p})=>b?
-      {cells:[date(day),b.number,'Invoice',join([b.data.order,b.data.container])||'—',rupees(b.total),''],
-       note:join([b.data.dueDate&&'Due '+date(b.data.dueDate),taxName[b.data.regime],b.data.reverseCharge&&'Reverse charge'])}:
-      {cells:[date(day),p.number,'Payment',join([p.method,p.reference])||'—','',rupees(p.paise)]});
-    table('Account activity',join([label(r.bills.length,'invoice'),label(r.payments.length,'payment')]),[
-      ['Date',79],['Invoice',97],['Activity',60],['Order or reference',126],['Invoiced',84,true],['Received',84,true]
-    ],[...activity,{total:true,cells:['Total','','','',rupees(s.total),rupees(r.received)]}]);
-    if(detailed&&r.lines)drawItems(r,table);
+    if(identity)for(const part of wrap(identity,A,8.6)){put(part,L,y,8.6,mid);y+=12;}
+    y+=9;
   }else{
-    put('Invoice summary',L,y,25,ink,true);
-    put('All amounts in INR',R,y+11,9,mid,false,'right');
-    y+=38;
     put(join([label(r.bills.length,'invoice'),label(r.customers.length,'customer'),
-      label(r.lines,'line item'),label(r.open,'open invoice')]),L,y,10,mid);
-    y+=28;
-    rect(L,y,A,68,navy);
-    metric('INVOICED',s.total,L+14,A/3);
-    metric('PAID BY END DATE',s.paid,L+14+A/3,A/3);
-    metric('BALANCE AT END DATE',s.balance,L+14+2*A/3,A/3);
-    y+=68;
-    const fraction=s.total?s.paid/s.total:0;
-    rect(L,y,A,4,'#CFDEDE');rect(L,y,A*fraction,4,'#0AAB91');y+=15;
-    put(s.total?(100*fraction).toFixed(1)+'% of this period’s invoices paid':'No billed amount in this period',L,y,9.2,teal);
-    put(label(r.late,'overdue invoice')+'   /   '+money(r.overdue),R,y,9.2,mid,false,'right',A/2);
-    y+=38;
-    const half=(A-22)/2,methods=new Map(r.methods);
-    ledger(L,y,half,'Tax breakdown',[
-      ['Taxable value',rupees(s.taxable)],['CGST',rupees(s.cgst)],['SGST',rupees(s.sgst)],
-      ['UTGST',rupees(s.utgst)],['IGST',rupees(s.igst)],['Cess',rupees(s.cess)],
-      ['Total tax and cess',rupees(s.tax),true]
-    ]);
-    ledger(L+half+22,y,half,'Receipts by payment date',[
-      ...['Bank transfer','UPI','Cash','Other'].map(k=>[k,rupees(methods.get(k)||0)]),
-      ['Total received',rupees(r.received),true],['On period invoices',rupees(r.received-r.other)],
-      ['On other invoices',rupees(r.other)]
-    ]);
-    y+=258;
-    section('How to read the totals');
-    const bullets=[
-      'Sales include the latest saved version of every invoice dated within the range, including both dates. Drafts and earlier versions are excluded.',
-      'Paid and balance refer only to those invoices, using payments recorded through '+date(r.to)+'. Overdue means a balance remained after its due date.',
-      'Receipts include all payments dated in this period, even when the invoice was issued outside it. Do not add receipts to sales.',
-      'Tax amounts follow the saved invoice lines. '+(r.reverse?'Invoices marked for reverse charge — '+r.reverse+'.':'No invoices are marked for reverse charge.')+' This report does not calculate tax payable.'
-    ];
-    for(const sentence of bullets){
-      rect(L,y+4,3.5,3.5,teal);
-      for(const part of wrap(sentence,A-15,9)){put(part,L+14,y,9,mid);y+=13;}
-      y+=8;
-    }
-    if(sample)put('Illustrative figures for review only. No customer records are included.',L,y,9,teal);
-    if(y>limit)throw Error('Summary layout exceeds the first page.');
-
+      label(r.payments.length,'receipt'),label(r.open,'open invoice')]),L,y,9.5,mid);
+    y+=24;
+  }
+  rect(L,y,A,62,navy);
+  metric('TOTAL TAXABLE AMOUNT',s.taxable,L+12,A*.345);
+  metric('GST',s.gst,L+12+A*.345,A*.305);
+  metric('TOTAL INVOICED',s.total,L+12+A*.65,A*.35);
+  y+=62;
+  const components=[['CGST',s.cgst],['SGST',s.sgst],['IGST',s.igst],['UTGST',s.utgst]];
+  if(s.cess)components.push(['Cess',s.cess]);
+  rect(L,y,A,39,mint);
+  components.forEach(([label,v],i)=>{
+    const w=A/components.length,x=L+12+i*w;
+    put(label,x,y+6,7.6,teal,true);
+    put(rupees(v),x,y+17,10,ink,false,'left',w-18);
+  });
+  y+=55;
+  const half=(A-18)/2;
+  ledger(L,y,half,'Invoices in this period',[
+    ['Paid by end date',rupees(s.paid)],
+    ['Balance at end date',rupees(s.balance),true],
+    ['Of which overdue',rupees(r.overdue)]
+  ]);
+  ledger(L+half+18,y,half,'Receipts in this period',[
+    ['On period invoices',rupees(r.received-r.other)],
+    ['On other invoices',rupees(r.other)],
+    ['Total received',rupees(r.received),true]
+  ]);
+  y+=122;
+  rect(L,y,A,26,pale);
+  put('TDS on period receipts',L+8,y+7,9,teal,true);
+  put('For reference only. Balances use money received.',L+143,y+7,8.2,mid);
+  put(money(r.tds),R-8,y+6,10,ink,false,'right',116);
+  y+=36;
+  put('Invoices use issue dates. Receipts use payment dates and can include payments on earlier invoices.',L,y,8.5,mid);
+  y+=24;
+  if(r.customer){
+    const activity=r.activity.map(({date:day,bill:b,payment:p})=>b?
+      {cells:[date(day),b.number,'Invoice',join([b.data.order,b.data.container])||'—',rupees(b.total),'',''],
+       note:join([b.data.dueDate&&'Due '+date(b.data.dueDate),taxName[b.data.regime],
+         'Taxable '+rupees(b.sums.taxable),'GST '+rupees(b.sums.gst),b.sums.cess&&'Cess '+rupees(b.sums.cess),
+         'Balance '+rupees(b.sums.balance),b.data.reverseCharge&&'Reverse charge'])}:
+      {cells:[date(day),p.number,'Receipt',join([p.method,p.reference])||'—','',rupees(p.paise),tdsValue(p)],
+       note:join(['Invoice date '+date(p.invoiceDate),tdsRate(p)])});
+    table('Account activity',join([label(r.bills.length,'invoice'),label(r.payments.length,'receipt')]),[
+      ['Date',75],['Invoice',95],['Activity',52],['Order or reference',105],['Invoiced',78,true],['Received',78,true],['TDS',67,true]
+    ],[...activity,{total:true,cells:['Total','','','',rupees(s.total),rupees(r.received),rupees(r.tds)]}]);
+    if(detailed&&r.lines){drawTaxes(r,table);drawItems(r,table);}
+  }else{
+    drawRegister(r,table);
+    drawPayments(r,table);
+    if(detailed)drawDetails(r,table);
   }
 
   // Table columns use relative widths. Numeric columns stay on one line.
@@ -201,7 +196,11 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
       }
       y+=22;
     }
-    if(newPage||y+108>limit)begin();
+    const firstHeight=row=>Math.max(1,...cols.map(([key,span,right],i)=>
+      right||key==='Invoice'?1:wrap(row.cells[i],span*unit-10,8.2).length))*11+
+      wrap(row.note,A-12,8.1).length*11+12;
+    const reserved=48+firstHeight(rows[0])+(rows.length===2?firstHeight(rows[1]):0);
+    if(newPage||y+reserved>limit)begin();
     head();
     for(let index=0;index<rows.length;index++){
       const row=rows[index];
@@ -211,7 +210,8 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
         right||key==='Invoice'?[row.cells[i]]:wrap(row.cells[i],span*unit-10,8.2));
       const count=Math.max(1,...cells.map(a=>a.length));
       const height=(note.length+count)*11+12;
-      if(y+Math.min(height,limit-130)>limit){begin();head(true);}
+      const keep=rows[index+1]?.total?firstHeight(rows[index+1]):0;
+      if(index>0&&y+Math.min(height+keep,limit-130)>limit){begin();head(true);}
       const fill=row.total?mint:index%2?pale:white;
       function space(n){
         if(y+n<=limit)return;
@@ -236,7 +236,7 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
     }
     y+=21;
   }
-  if(detailed&&!r.customer)drawDetails(r,table);
+
   const pages=pdf.getPages();
   pages.forEach((p,i)=>{
     page=p;
@@ -248,56 +248,84 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
 }
 
 const cash=(totals,...keys)=>keys.map(k=>rupees(totals[k]));
+function tdsValue(p){return p.tdsPaise==null?'—':rupees(p.tdsPaise);}
+function tdsRate(p){return p.tdsRate?'TDS '+p.tdsRate+'% of amount received':'';}
+function salesColumns(s){
+  return [['Taxable',67,true],['GST',60,true],...(s.cess?[['Cess',48,true]]:[]),
+    ['Invoiced',70,true],['Received',68,true],['TDS',56,true],['Balance',68,true]];
+}
+function sales(t,s){
+  return cash(t,'taxable','gst',...(s.cess?['cess']:[]),'total','paid','tds','balance');
+}
+function drawRegister({bills,sums:s,to},table) {
+  if(!bills.length)return;
+  table('Invoice register','Received, TDS and balance through '+date(to),[
+    ['Invoice',86],['Customer',112],...salesColumns(s)
+  ],[
+    ...bills.map(b=>({cells:[b.number,b.buyer,...sales(b.sums,s)],note:join([
+      date(b.date),b.status,b.data.dueDate?'Due '+date(b.data.dueDate):'',b.gstin&&'GSTIN '+b.gstin,
+      b.revision?'Version '+(b.revision+1):'',b.legacy?'Imported':'',b.data.reverseCharge?'Reverse charge':''
+    ])})),{total:true,cells:['Total','',...sales(s,s)]}
+  ],{context:true});
+}
+function drawPayments(r,table){
+  if(!r.payments.length)return;
+  table('Payments received','TDS is shown separately from each receipt',[
+    ['Received on',74],['Invoice',92],['Customer',107],['Method',76],['Reference',84],['Received',71,true],['TDS',61,true]
+  ],[
+    ...r.payments.map(p=>({cells:[date(p.date),p.number,p.buyer,p.method,p.reference||'—',rupees(p.paise),tdsValue(p)],
+      note:join(['Invoice date '+date(p.invoiceDate),p.gstin,tdsRate(p)])})),
+    {total:true,cells:['Total','','','','',rupees(r.received),rupees(r.tds)],
+      note:join(r.methods.map(([m,v])=>m+' '+rupees(v)))}
+  ]);
+}
+function taxColumns(s) {
+  return [['Taxable',80,true],['CGST',58,true],['SGST',58,true],['UTGST',58,true],
+    ['IGST',58,true],['GST',64,true],...(s.cess?[['Cess',52,true]]:[])];
+}
+function taxes(t,s){return cash(t,'taxable','cgst','sgst','utgst','igst','gst',...(s.cess?['cess']:[]));}
+function drawTaxes({bills,sums:s},table){
+  table('GST by invoice','Place of supply and GST treatment',[
+    ['Invoice',94],['Supply',90],...taxColumns(s)
+  ],[
+    ...bills.map(b=>({cells:[b.number,join([b.data.placeOfSupplyCode,b.data.placeOfSupply]),...taxes(b.sums,s)],
+      note:join([date(b.date),taxName[b.data.regime],b.supplierGstin?'Supplier '+b.supplierGstin:'',
+        b.data.reverseCharge?'Reverse charge':'',b.data.irn?'IRN '+b.data.irn:''])})),
+    {total:true,cells:['Total','',...taxes(s,s)]}
+  ],{context:true});
+}
 function drawItems({bills,sums:s,customer},table) {
   const items=[];
+  const values=t=>cash(t,'taxable','gst',...(s.cess?['cess']:[]),'total');
   for(const b of bills)for(const {item:i,line:t} of b.items){
-    const rates=join([i.gstRate?i.gstRate+'% GST':'0% GST',(i.cessRate||0)+'% cess']);
+    const rates=join([(i.gstRate||0)+'% GST',t.cess&&i.cessRate+'% cess']);
     items.push({cells:[b.number,i.description,i.hsn,join([i.quantity,i.unit]),price(i.unitPrice),price(i.discount),
-      ...cash(t,'taxable','tax','total')],note:join([date(b.date),rates,taxName[b.data.regime],
+      ...values(t)],note:join([date(b.date),rates,taxName[b.data.regime],
       customer&&[b.data.origin,b.data.destination].filter(Boolean).join(' → '),customer&&b.data.container])});
   }
-  table('Line items','Discounts are deducted before tax',[
-    ['Invoice',103],['Description',112],['HSN / SAC',57],['Qty / unit',53],['Unit price',62,true],
-    ['Discount',56,true],['Taxable',69,true],['Tax + cess',64,true],['Total',70,true]
-  ],[...items,{total:true,cells:['Total','','','','','',...cash(s,'taxable','tax','total')]}],{context:true});
+  table('Line items','Discounts are deducted before GST',[
+    ['Invoice',99],['Description',110],['HSN / SAC',57],['Qty / unit',55],['Unit price',62,true],
+    ['Discount',55,true],['Taxable',69,true],['GST',60,true],...(s.cess?[['Cess',50,true]]:[]),['Total',70,true]
+  ],[...items,{total:true,cells:['Total','','','','','',...values(s)]}],{context:true});
 }
 
 function drawDetails(r,table) {
-  const {sums:s,bills,payments}=r;
-  const sales=t=>cash(t,'taxable','tax','total','paid','balance');
-  const taxes=t=>cash(t,'taxable','cgst','sgst','utgst','igst','cess');
-  const taxColumns=[['Taxable',84,true],['CGST',58,true],['SGST',58,true],['UTGST',58,true],['IGST',58,true],['Cess',52,true]];
+  const {sums:s,bills}=r;
   if(bills.length) {
-    table('Customer totals','By billing name and GSTIN',[
-      ['Customer',149],['Bills',32,true],['Taxable',74,true],['Tax + cess',69,true],['Invoiced',74,true],['Paid',68,true],['Balance',74,true]
+    table('Customer totals','Invoices issued in the selected period',[
+      ['Customer',143],['Bills',34,true],...salesColumns(s)
     ],[
-      ...r.customers.map(c=>({cells:[join([c.buyer,c.gstin]),c.count,...sales(c.sums)]})),
-      {total:true,cells:['Total',bills.length,...sales(s)]}
-    ],{newPage:true});
-    table('HSN / SAC and rates','Grouped by code, rate and tax treatment',[
-      ['Code',64],['GST / Cess',100],...taxColumns
-    ],[
-      ...r.codes.map(c=>({cells:[c.code,c.gst+'% / '+c.cess+'%',...taxes(c.sums)],
-        note:join([taxName[c.regime],label(c.count,'line'),c.reverse?'Reverse charge':''])})),
-      {total:true,cells:['Total','',...taxes(s)]}
+      ...r.customers.map(c=>({cells:[join([c.buyer,c.gstin]),c.count,...sales(c.sums,s)]})),
+      {total:true,cells:['Total',bills.length,...sales(s,s)]}
     ]);
-    table('Invoice register','Balances at '+date(r.to),[
-      ['Invoice',100],['Customer',104],['Status',53],['Taxable',74,true],['Tax + cess',69,true],
-      ['Invoiced',74,true],['Paid',68,true],['Balance',74,true]
+    table('HSN / SAC and rates','Grouped by code, rate and GST treatment',[
+      ['Code',74],['Rate',68],...taxColumns(s)
     ],[
-      ...bills.map(b=>({cells:[b.number,b.buyer,b.status,...sales(b.sums)],note:join([
-        date(b.date),b.data.dueDate?'Due '+date(b.data.dueDate):'',b.gstin,
-        b.revision?'Version '+(b.revision+1):'',b.legacy?'Imported':'',b.data.reverseCharge?'Reverse charge':''
-      ])})),{total:true,cells:['Total','','',...sales(s)]}
-    ],{context:true});
-    table('Tax by invoice','Place of supply and tax treatment',[
-      ['Invoice',91],['Supply',85],...taxColumns
-    ],[
-      ...bills.map(b=>({cells:[b.number,join([b.data.placeOfSupplyCode,b.data.placeOfSupply]),...taxes(b.sums)],
-        note:join([date(b.date),taxName[b.data.regime],b.supplierGstin?'Supplier '+b.supplierGstin:'',
-          b.data.reverseCharge?'Reverse charge':'',b.data.irn?'IRN '+b.data.irn:''])})),
-      {total:true,cells:['Total','',...taxes(s)]}
-    ],{context:true});
+      ...r.codes.map(c=>({cells:[c.code,c.gst+'%',...taxes(c.sums,s)],
+        note:join([taxName[c.regime],label(c.count,'line'),c.reverse?'Reverse charge':'',c.sums.cess&&c.cess+'% cess'])})),
+      {total:true,cells:['Total','',...taxes(s,s)]}
+    ]);
+    drawTaxes(r,table);
     drawItems(r,table);
     const refs=bills.map(({data:d,number,date:day,buyer})=>{
       const note=join([d.order&&'Order '+d.order,d.orderDate&&date(d.orderDate),d.journey&&'Journey '+d.journey,
@@ -312,10 +340,4 @@ function drawDetails(r,table) {
       ['Invoice',92],['Customer',131],['Route',169],['Container',140]
     ],refs,{context:true});
   }
-  if(payments.length)table('Payments received','By payment date, including other invoice periods',[
-    ['Received',73],['Invoice',97],['Billed',74],['Customer',99],['Method',75],['Reference',80],['Amount',78,true]
-  ],[
-    ...payments.map(p=>({cells:[date(p.date),p.number,date(p.invoiceDate),p.buyer,p.method,p.reference||'—',rupees(p.paise)]})),
-    {total:true,cells:['Total','','','','','',rupees(r.received)]}
-  ],{newPage:!bills.length});
 }

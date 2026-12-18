@@ -140,3 +140,29 @@ test('UPI QR prints on both templates and legacy standard layouts stay usable',a
   assert.doesNotThrow(()=>documentPages(data,quote,old,qr,measure,{strict:true}));
   assert.throws(()=>documentPages(record,quote,old,qr,measure,{strict:true,paymentQr:qr}),/current Standard/);
 });
+
+test('Drive QR uses the actual viewer URL, keeping IRP and payment codes independent',async()=>{
+  const {freightTemplate}=await import('../web/document.mjs');
+  const link='https://drive.google.com/file/d/A_123/view?resourcekey=0-example';
+  const linked={...data,includeDriveQr:true,driveQrLink:link};
+  assert.equal(qrPayload(linked,line),link);
+  assert.doesNotMatch(qrPayload({...linked,includeDriveQr:false},line),/drive\.google/);
+  const signed={...linked,signedQr:'signed.IRP.code',payment:{method:'upi'}};
+  assert.equal(qrPayload(signed,line),'signed.IRP.code');
+  for(const template of [defaultTemplate,freightTemplate]){
+    const ops=documentPages(linked,quote,template,qr,measure,{strict:true}).flat();
+    assert.ok(ops.some(o=>o.value==='Open invoice PDF'));
+    const viewerQr=clone(qr),paymentQr=clone(qr);
+    const pages=documentPages(signed,quote,template,qr,measure,{strict:true,paymentQr,viewerQr});
+    const codes=pages.flat().filter(o=>o.type==='qr');
+    assert.equal(codes.length,3);
+    for(const matrix of [qr,paymentQr,viewerQr])assert.ok(codes.some(o=>o.value===matrix));
+    for(const page of pages)for(const a of page.filter(o=>o.type==='qr')){
+      assert.ok(a.x>=0&&a.y>=0&&a.x+a.w<=template.width&&a.y+a.h<=template.height);
+      for(const b of page.filter(o=>o.type==='qr'&&o!==a))
+        assert.ok(a.x>=b.x+b.w||b.x>=a.x+a.w||a.y>=b.y+b.h||b.y>=a.y+a.h);
+    }
+    const bytes=await makePdf({pdfLib,fontkit,fontBytes,data:signed,quote,template,qr,paymentQr,viewerQr});
+    assert.equal((await pdfLib.PDFDocument.load(bytes)).getPageCount(),pages.length);
+  }
+});

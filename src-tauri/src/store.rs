@@ -1,3 +1,4 @@
+use crate::drive::links;
 use crate::invoice::{date, field, fiscal_year, quote, validate, Result};
 use chrono::Local;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -56,7 +57,14 @@ fn initialize(db: &Connection) -> Result<()> {
                  status TEXT NOT NULL, message TEXT, attempts INTEGER NOT NULL DEFAULT 0,
                  next_at INTEGER NOT NULL DEFAULT 0, account TEXT
              );
+             CREATE TEMP TABLE IF NOT EXISTS qr_plan (slot INTEGER PRIMARY KEY, invoice TEXT NOT NULL,
+                 is_edit INTEGER NOT NULL, number TEXT NOT NULL, day TEXT NOT NULL,
+                 account TEXT NOT NULL, file_id TEXT NOT NULL, url TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS qr_grants (invoice TEXT PRIMARY KEY REFERENCES invoices(id),
+                 file_id TEXT NOT NULL, account TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS services (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS next_tds (invoice TEXT PRIMARY KEY REFERENCES invoices(id),
+                 rate TEXT, paise INTEGER, CHECK ((rate IS NULL) != (paise IS NULL)));
              CREATE TABLE IF NOT EXISTS payments (
                  id TEXT PRIMARY KEY, invoice TEXT NOT NULL REFERENCES invoices(id),
                  amount INTEGER NOT NULL CHECK(amount>0), day TEXT NOT NULL, data TEXT NOT NULL
@@ -106,6 +114,8 @@ pub struct Summary {
     pub balance: i64,
     pub due_date: String,
     pub payment_status: String,
+    pub next_tds_rate: Option<String>,
+    pub next_tds_paise: Option<i64>,
 }
 
 pub fn invoices(db: &Connection) -> Result<Vec<Summary>> {
@@ -115,8 +125,9 @@ pub fn invoices(db: &Connection) -> Result<Vec<Summary>> {
          i.total, i.legacy, i.pdf IS NOT NULL, u.file_id, u.status, u.message,
          COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice=i.id),0),
          COALESCE(json_extract(i.data,'$.dueDate'),''),
-         (SELECT COUNT(*) FROM invoice_revisions r WHERE r.invoice=i.id)
-         FROM invoices i LEFT JOIN uploads u ON u.invoice=i.id ORDER BY i.day DESC, i.rowid DESC",
+         (SELECT COUNT(*) FROM invoice_revisions r WHERE r.invoice=i.id), t.rate,t.paise
+         FROM invoices i LEFT JOIN uploads u ON u.invoice=i.id
+         LEFT JOIN next_tds t ON t.invoice=i.id ORDER BY i.day DESC, i.rowid DESC",
         )
         .map_err(error)?;
     let rows = stmt
@@ -150,6 +161,7 @@ pub fn invoices(db: &Connection) -> Result<Vec<Summary>> {
                 balance,
                 due_date,
                 payment_status: payment_status.into(),
+                next_tds_rate:r.get(13)?, next_tds_paise:r.get(14)?,
             })
         })
         .map_err(error)?;
@@ -250,7 +262,9 @@ pub fn issue(db: &mut Connection, invoice: &Value, pdf: Vec<u8>) -> Result<Strin
     let amounts = validate(invoice, field(&preferences, "irp"))?;
     let fy = fiscal_year(date(field(invoice, "date"))?);
     let number = field(invoice, "number");
-    let id = Uuid::new_v4().to_string();
+    let account = field(&preferences, "driveAccount");
+    let reservation = links::claim(&tx,invoice,None,account)?;
+    let id = reservation.as_ref().map(|(id,_)|id.clone()).unwrap_or_else(||Uuid::new_v4().to_string());
     let inserted = tx
         .execute(
             "INSERT INTO invoices(id,fy,number,day,data,pdf,total) VALUES(?1,?2,?3,?4,?5,?6,?7)
@@ -269,7 +283,9 @@ pub fn issue(db: &mut Connection, invoice: &Value, pdf: Vec<u8>) -> Result<Strin
     if inserted == 0 {
         return Err("That invoice number already exists in this financial year.".into());
     }
-    if preferences["driveAuto"].as_bool() == Some(true) {
+    if let Some((_,file)) = reservation {
+        links::enqueue(&tx,&id,&file,account)?;
+    } else if preferences["driveAuto"].as_bool() == Some(true) {
         tx.execute(
             "INSERT INTO uploads(invoice,status,account) VALUES(?1,'Queued',?2)",
             params![id, field(&preferences, "driveAccount")],
@@ -342,10 +358,15 @@ pub fn revise(
                params![id,day,updated.to_string(),pdf,total,number]).map_err(error)?;
     let auto = settings["driveAuto"].as_bool() == Some(true);
     let account = field(&settings, "driveAccount");
-    let changed = tx.execute("UPDATE uploads SET status=CASE WHEN ?2 AND account=?3 THEN 'Queued' ELSE 'Outdated' END,
-                attempts=0,next_at=0,message='The local invoice was revised.' WHERE invoice=?1",params![id,auto,account]).map_err(error)?;
-    if changed == 0 && auto {
-        tx.execute("INSERT INTO uploads(invoice,status,account) VALUES (?1,'Queued',?2)",params![id,account]).map_err(error)?;
+    tx.execute("DELETE FROM qr_grants WHERE invoice=?1",[id]).map_err(error)?;
+    if let Some((_,file)) = links::claim(&tx,updated,Some(id),account)? {
+        links::enqueue(&tx,id,&file,account)?;
+    } else {
+        let changed = tx.execute("UPDATE uploads SET status=CASE WHEN ?2 AND account=?3 THEN 'Queued' ELSE 'Outdated' END,
+                    attempts=0,next_at=0,message='The local invoice was revised.' WHERE invoice=?1",params![id,auto,account]).map_err(error)?;
+        if changed == 0 && auto {
+            tx.execute("INSERT INTO uploads(invoice,status,account) VALUES (?1,'Queued',?2)",params![id,account]).map_err(error)?;
+        }
     }
     tx.execute("DELETE FROM invoice_edit_drafts WHERE invoice=?1", [id]).map_err(error)?;
     tx.commit().map_err(error)
@@ -597,6 +618,76 @@ pub fn payments(db: &Connection, invoice: &str) -> Result<Vec<Value>> {
     rows.map(|r| decode(r.map_err(error)?)).collect()
 }
 
+// Never accept computed amounts from the webview. TDS is reference metadata only.
+fn normalize_tds(value: &mut Value, paise: i64) -> Result<()> {
+    use rust_decimal::{prelude::ToPrimitive, Decimal};
+    if value.get("tds").is_some_and(|v| !v.is_string()) {
+        return Err("Enter TDS as a rupee amount or percentage.".into());
+    }
+    let tds = field(value, "tds").trim().to_owned();
+    let fields = value.as_object_mut().ok_or("Invalid payment.")?;
+    fields.remove("tdsPaise");
+    fields.remove("tds");
+    if let Some(points) = tds_points(value)? {
+        let reference = (i128::from(paise) * i128::from(points) + 5000) / 10000;
+        value["tdsPaise"] = json!(reference as i64);
+    } else if !tds.is_empty() {
+        let invalid = "Enter a non-negative TDS amount with up to two decimal places.";
+        if !tds.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            return Err(invalid.into());
+        }
+        let withholding = Decimal::from_str_exact(&tds).map_err(|_| invalid)?;
+        if withholding.scale() > 2 || withholding > Decimal::from(1_000_000_000_000_i64) {
+            return Err(invalid.into());
+        }
+        let reference = (withholding * Decimal::from(100)).to_i64().ok_or(invalid)?;
+        value["tdsPaise"] = json!(reference);
+    }
+    Ok(())
+}
+
+// A pending instruction has no receipt date or tax effect. A percentage
+// is only converted to money when a real receipt is recorded.
+pub fn set_next_tds(db: &Connection, invoice: &str, mut entry: Value) -> Result<()> {
+    if entry.to_string().len()>150 { return Err("Check the TDS entry.".into()); }
+    let open:bool = db.query_row("SELECT total > COALESCE((SELECT SUM(amount) FROM payments WHERE invoice=?1),0)
+        FROM invoices WHERE id=?1",[invoice],|r|r.get(0)).map_err(error)?;
+    if !open {return Err("Edit TDS in Payment history for a paid invoice.".into());}
+    normalize_tds(&mut entry,0)?;
+    let rate=field(&entry,"tdsRate");
+    let amount=entry["tdsPaise"].as_i64();
+    if rate.is_empty() && amount.is_none() {
+        db.execute("DELETE FROM next_tds WHERE invoice=?1",[invoice]).map_err(error)?;
+    } else {
+        let (rate,paise)=if rate.is_empty(){(None,amount)}else{(Some(rate),None)};
+        db.execute("INSERT OR REPLACE INTO next_tds(invoice,rate,paise) VALUES(?1,?2,?3)",
+            params![invoice,rate,paise]).map_err(error)?;
+    }
+    Ok(())
+}
+
+pub fn update_tds(db: &mut Connection, invoice: &str, id: &str, mut input: Value) -> Result<()> {
+    let tx = db.transaction().map_err(error)?;
+    let (paise,raw): (i64,String) = tx.query_row(
+        "SELECT amount,data FROM payments WHERE id=?1 AND invoice=?2",
+        params![id,invoice], |r| Ok((r.get(0)?, r.get(1)?))
+    ).map_err(|_| "This payment is unavailable. Reopen the invoice.")?;
+    if input.to_string().len() > 150 { return Err("Check the TDS entry.".into()); }
+    normalize_tds(&mut input, paise)?;
+    let mut row = decode(raw)?;
+    let fields = row.as_object_mut().ok_or("Invalid saved payment.")?;
+    fields.remove("tds");
+    for key in ["tdsRate", "tdsPaise"] {
+        fields.remove(key);
+        if let Some(v) = input.get(key).filter(|v| v.as_str() != Some("")) {
+            fields.insert(key.to_string(), v.clone());
+        }
+    }
+    tx.execute("UPDATE payments SET data=?3 WHERE id=?1 AND invoice=?2",
+        params![id, invoice, row.to_string()]).map_err(error)?;
+    tx.commit().map_err(error)
+}
+
 pub fn save_payment(db: &mut Connection, invoice: &str, mut value: Value) -> Result<()> {
     use rust_decimal::{prelude::ToPrimitive, Decimal};
     use std::str::FromStr;
@@ -631,26 +722,7 @@ pub fn save_payment(db: &mut Connection, invoice: &str, mut value: Value) -> Res
     value["invoice"] = json!(invoice);
     value["amount"] = json!(amount.normalize().to_string());
     value["paise"] = json!(paise);
-    // TDS is receipt metadata. Only cash received goes into payments.amount.
-    let tds = field(&value, "tds").trim().to_owned();
-    let fields = value.as_object_mut().ok_or("Invalid payment.")?;
-    fields.remove("tdsPaise");
-    fields.remove("tds");
-    if let Some(points) = tds_points(&value)? {
-        let reference = (i128::from(paise) * i128::from(points) + 5000) / 10000;
-        value["tdsPaise"] = json!(reference as i64);
-    } else if !tds.is_empty() {
-        let invalid = "Enter a non-negative TDS amount with up to two decimal places.";
-        if !tds.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-            return Err(invalid.into());
-        }
-        let withholding = Decimal::from_str_exact(&tds).map_err(|_| invalid)?;
-        if withholding.scale() > 2 || withholding > Decimal::from(1_000_000_000_000_i64) {
-            return Err(invalid.into());
-        }
-        let reference = (withholding * Decimal::from(100)).to_i64().ok_or(invalid)?;
-        value["tdsPaise"] = json!(reference);
-    }
+    normalize_tds(&mut value, paise)?;
     let tx = db.transaction().map_err(error)?;
     let existing: Option<String> = tx
         .query_row(
@@ -694,6 +766,7 @@ pub fn save_payment(db: &mut Connection, invoice: &str, mut value: Value) -> Res
         ],
     )
     .map_err(error)?;
+    tx.execute("DELETE FROM next_tds WHERE invoice=?1",[invoice]).map_err(error)?;
     tx.commit().map_err(error)?;
     Ok(())
 }
@@ -780,6 +853,8 @@ pub fn restore_from(db: &mut Connection, path: &Path, safety: &Path) -> Result<(
     preferences["driveAuto"] = json!(false);
     preferences["driveDaily"] = json!(false);
     preferences["driveAccount"] = settings(db)?["driveAccount"].clone();
+    candidate.execute("DELETE FROM qr_grants",[]).map_err(error)?;
+    db.execute("DELETE FROM temp.qr_plan",[]).map_err(error)?;
     candidate.execute("DELETE FROM workspace_meta WHERE key IN ('driveLast','driveError','driveRetry')",[]).map_err(error)?;
     set_settings(&candidate, &preferences)?;
     candidate.execute("UPDATE uploads SET status='Paused',message='Restored backup. Reconnect Drive before uploading.' WHERE status IN ('Queued','Retrying','Uploading','Failed')",[]).map_err(error)?;
@@ -892,6 +967,54 @@ mod workflow_tests {
         save_payment(&mut db, &id, payment).unwrap();
         assert_eq!(payments(&db, &id).unwrap()[0]["tdsPaise"], 26);
         assert_eq!(invoices(&db).unwrap()[0].balance, 10780);
+    }
+
+    #[test]
+    fn pending_tds_is_not_a_payment_and_is_consumed_exactly_once() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let mut db = store.lock().unwrap();
+        let i = sample_invoice(&mut db);
+        set_next_tds(&db,&i,json!({"tds":"5.15"})).unwrap();
+        assert_eq!(invoices(&db).unwrap()[0].next_tds_paise,Some(515));
+        set_next_tds(&db,&i,json!({"tdsRate":"2"})).unwrap();
+        let row=invoices(&db).unwrap().remove(0);
+        assert_eq!(row.next_tds_rate.as_deref(),Some("2"));
+        assert_eq!((row.next_tds_paise,row.balance),(None,11800));
+        let report=crate::report::snapshot(&mut db,"2020-01-01","2020-01-03").unwrap();
+        assert_eq!(report["invoices"][0]["tdsPaise"],0);
+        assert_eq!(report["receipts"].as_array().unwrap().len(),0);
+        save_payment(&mut db,&i,json!({"id":Uuid::new_v4().to_string(),"date":"2020-01-03",
+            "method":"UPI","amount":"50","tdsRate":"2"})).unwrap();
+        assert_eq!(invoices(&db).unwrap()[0].next_tds_rate,None);
+        assert_eq!(payments(&db,&i).unwrap()[0]["tdsPaise"],100);
+    }
+
+    #[test]
+    fn edit_receipt_tds_preserves_paid_invoice_and_other_fields() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let mut db = store.lock().unwrap();
+        let invoice = sample_invoice(&mut db);
+        let id = Uuid::new_v4().to_string();
+        save_payment(&mut db,&invoice,json!({"id":id,"date":"2020-01-02","method":"Cash",
+            "reference":"cash slip","amount":"118","note":"memo"})).unwrap();
+        for wrong in [json!({"tds":"-2"}), json!({"tdsRate":"101"}),json!({"tds":"1.011"})] {
+            assert!(update_tds(&mut db,&invoice,&id,wrong).is_err());
+        }
+        assert!(update_tds(&mut db,"other",&id,json!({"tds":"5"})).is_err());
+        update_tds(&mut db,&invoice,&id,json!({"tdsRate":"2.5","amount":"1","tdsPaise":13})).unwrap();
+        let report = crate::report::snapshot(&mut db,"2020-01-02","2020-01-02").unwrap();
+        assert_eq!(report["receipts"][0]["tdsPaise"],295);
+        assert_eq!(report["receipts"][0]["tdsRate"],"2.5");
+        assert_eq!(report["receipts"][0]["paise"],11800);
+        update_tds(&mut db,&invoice,&id,json!({"tds":"201.25"})).unwrap();
+        let r = payments(&db,&invoice).unwrap();
+        assert_eq!(r[0]["tdsPaise"],20125);
+        assert!(r[0].get("tdsRate").is_none());
+        assert_eq!(r[0]["note"],"memo");
+        assert_eq!(r[0]["reference"],"cash slip");
+        update_tds(&mut db,&invoice,&id,json!({"tds":""})).unwrap();
+        assert!(payments(&db,&invoice).unwrap()[0].get("tdsPaise").is_none());
+        assert_eq!(invoices(&db).unwrap()[0].payment_status,"Paid");
     }
 
     #[test]

@@ -183,7 +183,9 @@ export function freightPages(data, quote, template, qr, paymentQr, measure, stri
     field('rruNumber',data.container);field('rruSize',data.containerSize);field('rruType',data.containerType);
     field('rruStatus',data.containerStatus);
     field('supply',[data.placeOfSupplyCode,data.placeOfSupply].filter(Boolean).join(' · '));
-    qrBox(b.qr,qr,data.signedQr?'Official IRP signed QR':b.qr.label,85);
+    if(data.includeDriveQr && !data.signedQr?.trim()){
+      qrBox({...b.qr,showLabel:true},qr,'Open invoice PDF',72);
+    }else qrBox(b.qr,qr,data.signedQr?'Official IRP signed QR':b.qr.label,85);
 
     for(const [key,party] of [['buyer',data.buyer],['shipping',data.ship?.address?data.ship:data.buyer]]) {
       const block=b[key];

@@ -1,4 +1,4 @@
-import {ratePoints,withholding,defaultRate,paymentPayload} from './tds.mjs';
+import {ratePoints,withholding,defaultRate,paymentPayload,editReceiptTds,tdsPatch} from './tds.mjs';
 import {route,windowControls,connectTitlebar,paintWindowButton} from './window.mjs';
 import {harbour} from './harbour.mjs';
 import {checkPeriod,customerStatement,statementCustomers,presetDates,rupees,summarize} from './summary.mjs';
@@ -73,6 +73,7 @@ function invoiceSnapshot() {
   const d=clone(state.draft);
   const editing=Boolean(d.editRecord);
   delete d.editRecord;
+  if(!d.includeDriveQr)delete d.driveQrLink;
   if(!editing || !d.seller) d.seller=clone(state.settings.seller);
   d.printDate=today();
   if(d.includePayment) {
@@ -177,7 +178,7 @@ function invoiceRows(){
       <td class="day">${e(shortDay(r.day))}</td>
       <td class="money">${currency(r.total)}${r.paid>0&&r.balance>0?'<small>'+currency(r.balance)+' due</small>':''}</td>
       <td><button class="paymentTag ${e(status)}" data-action="payments" ${attr} aria-label="${e(status)} · Record or review payments for ${e(r.number)}" title="Record or review payments · ${currency(r.balance)} outstanding"> ${icon(({Issued:'issued',Partial:'partial',Overdue:'overdue',Paid:'paid'})[status]||'time')}${e(status)}${icon('down')}</button></td>
-      <td class="drivecol"><span class="driveicon ${drive}" title="${driveTitle}" aria-label="${driveTitle}">${icon(drive)}</span></td>
+      <td class="drivecol"><span class="driveicon ${drive}" title="${driveTitle}" aria-label="${driveTitle}">${r.driveStatus==='Uploaded'&&r.driveMessage?.startsWith('PDF QR ready')?'<small class="qr-ready">QR ready</small>':icon(drive)}</span></td>
       <td class="qa"><div class="rowtools">${labeled('edit-invoice','Edit '+r.number,'edit',attr)}${r.hasPdf?labeled('export','Export PDF '+r.number,'invoice',attr):''}${act('more','','dots','','aria-label="More actions for '+e(r.number)+'" '+attr)}</div></td></tr>`;
   }).join('')+'</tbody></table></div><div class="tfoot">'+rows.length+' of '+periodRows().length+' invoices<span>Total '+currency(rows.reduce((a,r)=>a+r.total,0))+'</span></div>';
 }
@@ -211,7 +212,7 @@ function reportView(){
     <div class="report-controls">
       <div class="report-format" role="radiogroup" aria-label="Report type">
         <h3>Report type</h3>
-        <label class="report-pick"><input type="radio" name="kind" value="summary" checked><span><b>Business summary</b><small>Sales, taxes, receipts and balances for all customers</small></span>${icon('report')}</label>
+        <label class="report-pick"><input type="radio" name="kind" value="summary" checked><span><b>Invoice summary</b><small>GST, TDS, payments and balances for all customers</small></span>${icon('report')}</label>
         <label class="report-pick"><input type="radio" name="kind" value="statement"><span><b>Customer statement</b><small>Invoices and payments for one customer</small></span>${icon('people')}</label>
       </div>
       <div>
@@ -245,8 +246,8 @@ function bindReport(){
     report=null;save.disabled=true;
     const single=fields.kind.value==='statement';
     q('#statement-customer').hidden=!single;
-    q('#report-detail-note').textContent=single?'Add line items and shipment details to the transaction list.':
-      'Add customer totals, tax breakdowns, invoices, shipments and payment references.';
+    q('#report-detail-note').textContent=single?'Add line items and GST by invoice to the transaction list.':
+      'Add customer totals, GST by HSN / SAC, line items and shipment details.';
     if(!raw)return;
     message.textContent='';
     const start=fields.from.value,end=fields.to.value;
@@ -261,14 +262,17 @@ function bindReport(){
       const {sums:s,bills,payments,received,customer}=result;
       const pc=s.total?Math.round(100*s.paid/s.total):0;
       const stats=(key,value,emph='')=>'<div class="report-line '+emph+'"><span>'+key+'</span><b>₹'+rupees(value)+'</b></div>';
-      preview.innerHTML=`<div class="sheet-title">${single?'Customer statement':'Business summary'}</div>
+      preview.innerHTML=`<div class="sheet-title">${single?'Customer statement':'Invoice summary'}</div>
         ${single?'<div class="sheet-customer">'+e(customer.name)+'</div>':''}
         <div class="sheet-dates">${e(shortDay(start))} – ${e(shortDay(end))}</div>
         <div class="sheet-figure"><small>Total invoiced</small><strong>₹${rupees(s.total)}</strong>
         ${single?'':'<div class="sheet-progress"><div style="width:'+pc+'%"></div></div><small>'+pc+'% collected by end date</small>'}</div>
-        ${stats('Taxable value',s.taxable)}${stats('Tax and cess',s.tax)}
+        ${stats('Total taxable amount',s.taxable)}${stats('GST',s.gst)}
+        ${s.cess?stats('Cess',s.cess):''}
         ${single?'':stats('Paid by end date',s.paid)+stats('Balance at end date',s.balance,'emph')}
         ${stats('Received in period',received,'receipts emph')}
+        ${stats('TDS on period receipts',result.tds)}
+        <small class="report-tds-note">TDS is for reference. Only receipts reduce the balance.</small>
         <div class="sheet-count">${bills.length} invoice${bills.length===1?'':'s'} · ${payments.length} payment${payments.length===1?'':'s'}</div>
         ${single?result.activity.slice(0,3).map(({bill,payment})=>stats((bill?'Invoice ':'Payment · ')+e((bill??payment).number),bill?.total??payment.paise)).join(''):''}`;
       report=result;save.disabled=false;
@@ -325,7 +329,7 @@ function bindReport(){
       const bytes=await summaryPdf({report,seller,detailed:fields.detailed.checked,generated:today(),fontBytes:await fontBytes()});
       const customer=report.customer?[report.customer.name,report.customer.gstin||report.customer.number].filter(Boolean).join('-'):null;
       if(await invoke('export_report',{from:report.from,to:report.to,customer,pdf:asBase64(bytes)})){
-        notify(report.customer?'Customer statement saved.':'Business summary saved.');
+        notify(report.customer?'Customer statement saved.':'Invoice summary saved.');
       }
     }catch(err){message.textContent=text(err.message??err);}
     finally{
@@ -440,7 +444,7 @@ async function uiClick(ev){
     const status=r.driveStatus;
     const driveActions=status==='Uploaded'?btn('copy-link','Drive link','',attr,'cloud')+btn('share-link','Share','',attr,'people'):
       ['Failed','Retrying','Paused','Outdated'].includes(status)?btn('retry',status==='Outdated'?'Update Drive PDF':'Retry upload','',attr,'cloud'):'';
-    popup(button,btn('edit-invoice','Edit invoice','',attr,'edit')+btn('payments','Payments','',attr,'coins')+
+    popup(button,btn('edit-invoice','Edit invoice','',attr,'edit')+btn('payments','Payments & TDS','',attr,'coins')+
       (r.hasPdf?btn('export','Export PDF','',attr,'load'):'')+btn('duplicate','Duplicate','',attr,'copy')+
       (status?'<hr><p>'+e(status)+(r.driveMessage?' · '+e(r.driveMessage):'')+'</p>'+driveActions:''));
   }
@@ -514,6 +518,9 @@ function draftView() {
       field('transactionType','Transaction type',d.transactionType)+field('notes','Notes',d.notes,'textarea')}</div>
       <div class="payment-choice">${toggle('includePayment','Print a payment QR on this invoice',d.includePayment)}${select('paymentMethod','Payment QR type',d.paymentMethod??'bank',[['upi','UPI · scan to pay'],['bank','Bank transfer details']])}</div>
       <p class="muted">Add your payment details in Settings. UPI payments are recorded after you confirm receipt.</p>`)}
+    ${section('Digital copy',`${toggle('includeDriveQr','Print a QR to open the invoice PDF',d.includeDriveQr)}
+      <p class="muted">${state.drive.connected?'Drive creates the link when you save. Anyone with the link can view this PDF, including any printed payment details.':'Connect Google Drive in Settings before using this option.'} Wait for QR ready before sending the invoice.</p>
+      ${editing&&registered?.driveId?'<p class="muted">Edits update the same Drive file when uploaded. Turning off the QR does not revoke earlier links. Use Restricted in Drive to stop sharing.</p>':''}`)}
     ${(state.settings.irp==='external'||d.irn)?section('IRP response',`<p class="notice">For applicable invoices, obtain the IRN and signed QR from your external Invoice Registration Portal workflow.</p><div class="grid">${
       field('irn','Invoice Reference Number',d.irn,'text','maxlength="64"')+field('signedQr','Signed QR text',d.signedQr,'textarea')}</div>`):''}
     </div></div><section class="card preview pane"><div class="preview-head"><h2>Print preview</h2><div class="actions">${btn('prev-page','‹','square','aria-label="Previous page"')}
@@ -643,7 +650,8 @@ function settingsView() {
       <div class="grid">${paymentFields.map(([key,label])=>field('payment.'+key,label,s.payment?.[key],'text',key==='account'?'inputmode="numeric" maxlength="40" autocomplete="off"':'maxlength="75" autocomplete="off"')).join('')}</div>`)}
     ${section('Google Drive · Backup & Sync',`<div class="meta-line"><p>${connected?`Connected${state.drive.email?' as '+e(state.drive.email):''}.`:state.drive.configured?'Choose your Google account and allow access to files created by Invoicer In.':'Set up this PC once using a Google Desktop app JSON file. No AI Studio key needed.'}</p>
       <span class="tag ${connected?'ok':''}">${connected?'Connected':'Disconnected'}</span></div>
-      ${connected?`<p class="notice">New uploads are private. Use Share on a specific invoice to turn on anyone-with-the-link access.</p>
+      <p class="muted">Drive access expires after seven days if the Google project is in Testing. Once your project owner publishes it in Google Auth Platform → Audience, reconnect with the same account.</p>
+      ${connected?`<p class="notice">Uploads are private by default. Choose a PDF QR in Notes or Share on an individual invoice to allow link viewers.</p>
         ${toggle('driveAuto','Automatic invoice uploads · existing and new PDFs',s.driveAuto)}
         ${toggle('driveDaily','Back up this workspace daily',s.driveDaily)}
         <p class="muted">Save settings to apply both switches. Daily backups run when this business is open and online. Copies stay in Drive until you remove them.</p>
@@ -662,7 +670,7 @@ function settingsView() {
          <details><summary>Enter credentials manually</summary><div class="grid">${field('clientId','Desktop OAuth client ID','','text','autocomplete="off"')+
            field('clientSecret','Desktop OAuth client secret','','password','autocomplete="off"')}</div></details></details>
            <p class="muted">Choose Connect &amp; upload to automatically send all saved and future invoice PDFs to the selected account. Full workspace backups are separate.</p>`}`,
-      connected?btn('disconnect','Disconnect','subtle'):btn('connect','Connect Google Drive','','','cloud')+btn('connect','Connect & upload','primary','data-id="upload"','cloud'),'drive-settings')}
+      connected?btn('connect','Reconnect','','data-id="refresh"','cloud')+btn('disconnect','Disconnect','subtle'):btn('connect','Connect Google Drive','','','cloud')+btn('connect','Connect & upload','primary','data-id="upload"','cloud'),'drive-settings')}
     ${section('Local data',`<p class="muted">Import your Python invoice and customer history or create a copy of this workspace database.</p>
     ${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('import','Import from Python')+btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
     </div>`;
@@ -708,6 +716,7 @@ function cachedQrEncoder() {
 }
 const encodeInvoiceQr=cachedQrEncoder();
 const encodePaymentQr=cachedQrEncoder();
+const encodeViewerQr=cachedQrEncoder();
 function qrFor(data,quote) {
   return encodeInvoiceQr(qrPayload(data,quote.totals));
 }
@@ -722,9 +731,18 @@ async function preview() {
   try {
     const d=invoiceSnapshot();
     const quote=await invoke('quote_invoice',{value:d});
-    const [qr,paymentQr]=await Promise.all([qrFor(d,quote),bankQrFor(d,quote)]);
+    const [qr,paymentQr,viewerQr]=await Promise.all([qrFor(d,quote),bankQrFor(d,quote),
+      d.includeDriveQr&&d.signedQr?.trim()?encodeViewerQr(d.driveQrLink):null]);
     const template=activeTemplate();
-    const pages=documentPages(d,quote,template,qr,measure,{paymentQr});
+    const pages=documentPages(d,quote,template,qr,measure,{paymentQr,viewerQr});
+    if(d.includeDriveQr&&!d.driveQrLink){
+      // A draft must never display an invented or unrelated QR as a live link.
+      for(const ops of pages)for(const op of ops) {
+        if(op.type==='qr'&&op.value===qr&&!d.signedQr?.trim()){
+          Object.assign(op,{type:'text',x:op.x+6,y:op.y+op.h/2,value:'QR on issue',size:8,color:'#486371'});
+        }
+      }
+    }
     if(stamp!==state.latestPreview || !paper.isConnected) return;
     state.page=Math.max(0,Math.min(state.page,pages.length-1));
     paper.style.setProperty('--paper-width',template.width+'px');
@@ -784,6 +802,7 @@ async function openDraft(base=null) {
     const number=await invoke('new_number',{date});
     const source=base?clone(base):{};
     delete source.payment;delete source.includePayment;delete source.paymentMethod;delete source.printDate;delete source.dueDate;
+    delete source.driveQrLink;delete source.includeDriveQr;
     delete source.seller;delete source.irn;delete source.signedQr;delete source.legacySource;
     state.draft={buyer:{},ship:{},regime:'split',paymentMethod:state.settings.payment?.upiId?'upi':'bank',items:[emptyLine()],...source,date,number};
     if(!state.draft.items?.length) state.draft.items=[emptyLine()];
@@ -816,22 +835,38 @@ async function issue() {
   if(state.locked || modal.open || businessPanel.open) return;
   if(!validateDraftFields())return;
   const edit=state.draft.editRecord;
+  const online=state.draft.includeDriveQr;
+  if(online&&!state.drive.connected){
+    state.issueError='Connect Google Drive in Settings or turn off the PDF QR in Notes to save offline.';
+    state.editorTab='notes';render();return;
+  }
+  const sharing=online?' Anyone with the link can view this PDF, including printed bank details. The QR will work after upload.':
+    edit&&state.invoices.find(r=>r.id===edit.id)?.driveId?' Existing Drive viewers can see revisions after upload.':'';
   if(edit) {
     const original=state.invoices.find(row=>row.id===edit.id)?.number;
     const changed=original&&original!==state.draft.number;
     if(!await confirm(changed?'Change the registered invoice number?':'Save changes to this invoice?',
-      changed?`Change ${original} to ${state.draft.number}? Payments and the previous PDF stay in the history. Previously shared copies may still show the old number. Check any external records before proceeding.`:
-        'This updates the registered invoice and keeps the previous PDF in its version history.',changed?'Change number and save':'Save changes'))return;
-  } else if(!await confirm('Issue this invoice?', 'This saves the invoice number, customer details and PDF as a record. You can duplicate it for a future invoice.', 'Issue invoice')) return;
+      changed?`Change ${original} to ${state.draft.number}? Payments and the previous PDF stay in the history. Previously shared copies may still show the old number. Check any external records before proceeding.`+sharing:
+        'This updates the registered invoice and keeps the previous PDF in its version history.'+sharing,changed?'Change number and save':'Save changes'))return;
+  } else if(!await confirm('Issue this invoice?', 'This saves the invoice number, customer details and PDF as a record. You can duplicate it for a future invoice.'+sharing, online?'Issue and share PDF':'Issue invoice')) return;
   state.locked=true;
   render();
   try {
     const data=invoiceSnapshot();
     const quote=await invoke('validate_invoice',{value:data});
     if(data.includePayment && !paymentQrPayload(data.payment,{total:quote.totals.total,number:data.number,date:data.date})) throw new Error('Complete the selected payment details in Settings before printing a payment QR.');
-    const [qr,paymentQr,bytes]=await Promise.all([qrFor(data,quote),bankQrFor(data,quote),fontBytes()]);
+    const [paymentQr,bytes]=await Promise.all([bankQrFor(data,quote),fontBytes()]);
     if(!globalThis.fontkit) throw new Error('The embedded PDF font library could not load. Reinstall Invoicer In.');
-    const pdf=await makePdf({pdfLib:globalThis.PDFLib,fontkit:globalThis.fontkit,fontBytes:bytes,data,quote,template:activeTemplate(),qr,paymentQr});
+    const template=activeTemplate();
+    if(online){
+      // Validate custom layout before creating anything on Drive.
+      documentPages(data,quote,template,state.exampleQr,measure,{strict:true,paymentQr,viewerQr:state.exampleQr});
+      notify('Preparing the Drive link for this invoice…');
+      data.driveQrLink=await invoke('prepare_drive_qr',{id:edit?.id??null,number:data.number.trim(),day:data.date});
+    }
+    const qr=await qrFor(data,quote);
+    const viewerQr=online&&data.signedQr?.trim()?await encodeViewerQr(data.driveQrLink):null;
+    const pdf=await makePdf({pdfLib:globalThis.PDFLib,fontkit:globalThis.fontkit,fontBytes:bytes,data,quote,template,qr,paymentQr,viewerQr});
     await persistDraft();
     if(edit) await invoke('revise_invoice',{...edit,value:data,pdf:asBase64(pdf)});
     else await invoke('issue_invoice',{value:data,pdf:asBase64(pdf)});
@@ -841,7 +876,7 @@ async function issue() {
       await refresh();
     }
     catch(err) { notify(`Invoice saved. ${err.message??err}`,true);return; }
-    notify(`Invoice ${data.number} ${edit?'updated':'issued'}.`);
+    notify(`Invoice ${data.number} ${edit?'updated':'issued'}.`+(online?' Wait for QR ready before sharing.':''));
   } catch(error) {
     state.issueError=text(error.message??error);
     showDraftError(state.issueError);
@@ -1196,7 +1231,7 @@ document.addEventListener('click', async event => {
       const form=q('#settings-form');
       const clientId=form?.querySelector('[name=clientId]')?.value.trim()||'';
       const clientSecret=form?.querySelector('[name=clientSecret]')?.value.trim()||'';
-      if(!state.drive.configured&&!clientId&&!clientSecret){
+      if(!state.drive.connected&&!state.drive.configured&&!clientId&&!clientSecret){
         if(state.view==='draft')await persistDraft();
         if(!form){
           if(['contact','service','payments','layout'].includes(state.view)&&
@@ -1335,8 +1370,13 @@ function serviceView() {
     `<div id="service-form">${section('Service details',`<div class="grid">${[['code','Item code'],['description','Description'],['hsn','HSN / SAC'],['unit','Unit / UQC'],['unitPrice','Unit price (₹)'],['gstRate','Total GST %'],['cessRate','Cess %']].map(([key,label])=>field(key,label,s[key],'text',['unitPrice','gstRate','cessRate'].includes(key)?'inputmode="decimal" maxlength="18"':'maxlength="220"')).join('')}</div>`)}</div>`;
 }
 function newPayment(row) {
-  const tdsRate=state.paymentDefault||'';
-  return {id:crypto.randomUUID(),tdsRate,mode:tdsRate?'percent':'amount',tds:'',amount:((row.balance??row.total)/100).toFixed(2),date:today(),method:'Bank transfer',reference:'',note:''};
+  const fixed=row.nextTdsPaise!=null;
+  const tdsRate=fixed?'':row.nextTdsRate||state.paymentDefault||'';
+  return {id:crypto.randomUUID(),tdsRate,mode:tdsRate?'percent':'amount',tds:fixed?(row.nextTdsPaise/100).toFixed(2):'',amount:((row.balance??row.total)/100).toFixed(2),date:today(),method:'Bank transfer',reference:'',note:''};
+}
+function nextTdsText(row){
+  const pending=row.nextTdsRate?row.nextTdsRate+'% of receipt':row.nextTdsPaise!=null?amount(row.nextTdsPaise):'';
+  return pending?'Saved for next payment · '+pending:'Save for the next payment without recording a receipt.';
 }
 function tdsControl(p) {
   const percent=p.mode==='percent';
@@ -1375,11 +1415,24 @@ function paymentsView() {
     ${cards.map(([label,value,glyph])=>`<div class="pay-stat"><span>${icon(glyph)}${label}</span><strong>${amount(value)}</strong></div>`).join('')}
     ${waves()}
   </section>`;
-  const entry=row.balance===0?'':`<section class="card pay-entry">
+  const edit=state.editingReceipt;
+  const correction=edit?`<section class="card pay-entry">
+    <div class="pay-head"><h2>Edit TDS</h2><span>${e(shortDay(edit.date))} · ${e(edit.method)} · ${e(edit.reference||row.number)}</span></div>
+    <div id="payment-form" class="tds-correction">
+      ${field('basis','Amount received (₹)',p.amount,'text','readonly')}
+      ${tdsControl(p)}
+    </div>
+    <div class="pay-foot"><small>Clear the field to remove TDS. This keeps the receipt and balance unchanged.</small>
+      <div class="actions">${btn('cancel-tds','Cancel')+btn('save-tds','Save TDS','primary','','check')}</div>
+    </div></section>`:'';
+  const entry=edit?correction:row.balance===0?'':`<section class="card pay-entry">
     <div class="pay-head"><h2>Record payment</h2><span>Confirm receipt in your bank or payment app first.</span></div>
     <div id="payment-form">
       ${field('amount','Amount received (₹)',p.amount,'text','inputmode="decimal"')}
-      ${tdsControl(p)}
+      <div class="tds-next">${tdsControl(p)}
+        ${btn('next-tds','Save TDS only','subtle','title="Remember TDS for the next payment without recording money received"')}
+        <small id="tds-pending">${nextTdsText(row)}</small>
+      </div>
       ${field('date','Payment date',p.date,'date','max="'+today()+'"')}
       ${select('method','Payment method',p.method,['UPI','Bank transfer','Cash','Other'].map(v=>[v,v]))}
       ${field('reference','Transaction reference',p.reference,'text','maxlength="200" placeholder="Reference or UTR"')}
@@ -1397,7 +1450,9 @@ function paymentsView() {
       <td>${e(shortDay(receipt.date))}</td><td>${e(receipt.method)}</td><td>${e(receipt.reference)||'—'}</td>
       <td class="money">${amount(receipt.paise)}</td>
       <td class="money tds-value">${Number.isSafeInteger(receipt.tdsPaise)?amount(receipt.tdsPaise):'—'}${receipt.tdsRate?'<small>'+e(receipt.tdsRate)+'% of receipt</small>':''}</td>
-      <td>${btn('delete-payment','Remove','subtle danger',`data-id="${e(receipt.id)}"`)}</td></tr>`).join('')}</tbody></table></div>`:
+      <td class="receipt-actions">${edit?(edit.id===receipt.id?'Editing TDS':''):
+        btn('edit-tds',receipt.tdsPaise==null?'Add TDS':'Edit TDS','subtle',`data-id="${e(receipt.id)}"`)+
+        btn('delete-payment','Remove','subtle danger',`data-id="${e(receipt.id)}"`)}</td></tr>`).join('')}</tbody></table></div>`:
     '<p class="muted">No payments recorded for this invoice.</p>'}
   </section>`;
   return info+entry+history;
@@ -1478,6 +1533,38 @@ async function businessAction(action,id,button) {
     const empty=state.draft.items.findIndex(line=>!line.description&&!line.unitPrice);
     if(empty>=0)state.draft.items[empty]=item;else state.draft.items.push(item);
     queueDraft();render();
+  } else if(action==='next-tds') {
+    if(state.editingReceipt)return true;
+    const p=state.paymentForm;
+    const value=p.mode==='percent'?{tdsRate:p.tdsRate.trim()}:{tds:p.tds.trim()};
+    state.locked=true;button.disabled=true;
+    try{
+      await invoke('set_next_tds',{invoice:state.paymentInvoice,value});
+      state.invoices=await invoke('list_invoices');
+      const row=state.invoices.find(r=>r.id===state.paymentInvoice);
+      q('#tds-pending').textContent=nextTdsText(row);
+      notify((value.tds||value.tdsRate?'TDS saved for the next receipt.':'Pending TDS cleared.')+' No payment recorded.');
+    } finally {state.locked=false;button.disabled=false;}
+  } else if(action==='edit-tds') {
+    const receipt=state.payments.find(r=>r.id===id);
+    if(!receipt||state.editingReceipt)return true;
+    state.unsavedPayment=state.paymentForm;
+    state.editingReceipt=receipt;
+    state.paymentForm=editReceiptTds(receipt);
+    render();q('#tds-control input').select();
+  } else if(action==='cancel-tds'||action==='save-tds') {
+    if(!state.editingReceipt)return true;
+    state.locked=true;button.disabled=true;
+    try {
+      if(action==='save-tds'){
+        const invoice=state.paymentInvoice;
+        await invoke('update_tds',{invoice,id:state.editingReceipt.id,value:tdsPatch(state.paymentForm)});
+        state.payments=await invoke('list_payments',{invoice});
+      }
+      state.editingReceipt=null;state.paymentForm=state.unsavedPayment;state.unsavedPayment=null;
+      render();
+      if(action==='save-tds')notify('TDS updated. The receipt and balance are unchanged.');
+    } finally {state.locked=false;button.disabled=false;}
   } else if(action==='tds-mode') {
     const p=state.paymentForm;
     if(p.mode===id)return true;
@@ -1489,10 +1576,12 @@ async function businessAction(action,id,button) {
     showTds();q('#tds-control input').select();
   } else if(action==='payments') {
     const [payments,invoice]=await Promise.all([invoke('list_payments',{invoice:id}),invoke('get_invoice',{id})]);
+    state.editingReceipt=null;state.unsavedPayment=null;
     state.paymentDefault=defaultRate(invoice,state.customers);
     state.paymentInvoice=id;state.payments=payments;
     state.paymentForm=newPayment(state.invoices.find(r=>r.id===id));state.view='payments';render();
   } else if(action==='record-payment'||action==='delete-payment') {
+    if(state.editingReceipt)return true;
     if(action==='delete-payment'&&!await confirm('Remove this payment record?','The outstanding amount will be recalculated. This only changes your local payment record.','Remove payment'))return true;
     state.locked=true;button.disabled=true;
     try {

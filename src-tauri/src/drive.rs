@@ -1,5 +1,7 @@
 #[path = "cloud.rs"]
 pub mod cloud;
+#[path = "links.rs"]
+pub mod links;
 use crate::invoice::Result;
 use crate::store::{self, Store};
 use crate::profiles::credential_name;
@@ -124,6 +126,8 @@ pub fn disconnect(db: &Store) -> Result<()> {
     let mut s = store::settings(&db)?;
     s["driveAuto"] = json!(false);
     s["driveDaily"] = json!(false);
+    db.execute("DELETE FROM temp.qr_plan",[]).map_err(store::error)?;
+    db.execute("DELETE FROM qr_grants",[]).map_err(store::error)?;
     store::set_settings(&db, &s)
 }
 
@@ -139,7 +143,7 @@ fn google(response: reqwest::Result<Response>, context: &str) -> Result<Response
     let response =
         response.map_err(|_| format!("{context} failed. Check your network and try again."))?;
     if context == "Drive sign-in refresh" && matches!(response.status().as_u16(),400|401) {
-        return Err("Drive authorization expired or was revoked. Disconnect and reconnect Google Drive, then retry uploads.".into());
+        return Err("Drive authorization expired or was revoked. Choose Reconnect in Drive settings, then retry uploads.".into());
     }
     if response.status().is_success() {
         Ok(response)
@@ -222,7 +226,9 @@ pub fn connect(store: &Store, client_id: String, client_secret: String) -> Resul
     let client_id = client_id.trim().to_owned();
     let client_secret = client_secret.trim().to_owned();
     let (client_id, client_secret) = if client_id.is_empty() && client_secret.is_empty() {
-        let app = configured_client().ok_or("Choose a Desktop app JSON file in Settings first.")?;
+        let app = current_credentials(store).map(|c| DesktopClient {
+            client_id:c.client_id, client_secret:c.client_secret
+        }).ok().or_else(configured_client).ok_or("Choose a Desktop app JSON file in Settings first.")?;
         (app.client_id, app.client_secret)
     } else {
         (client_id, client_secret)
@@ -289,6 +295,9 @@ pub fn connect(store: &Store, client_id: String, client_secret: String) -> Resul
         .as_str()
         .filter(|x| !x.is_empty())
         .ok_or("No Google Drive account ID was returned.")?;
+    if current_credentials(store).is_ok_and(|previous| previous.account != account) {
+        return Err("Choose the previously connected Google account. Disconnect first to switch accounts.".into());
+    }
     let creds = Credentials {
         client_id,
         client_secret,
@@ -306,6 +315,10 @@ pub fn connect(store: &Store, client_id: String, client_secret: String) -> Resul
         s["driveDaily"] = json!(false);
         db.execute("DELETE FROM workspace_meta WHERE key IN ('driveLast','driveError','driveRetry')",[]).map_err(store::error)?;
     }
+    db.execute("UPDATE uploads SET status='Queued',next_at=0,message=NULL,attempts=0
+        WHERE account=?1 AND status IN ('Failed','Retrying') AND message LIKE 'Drive authorization expired%'",
+        [account]).map_err(store::error)?;
+    db.execute("DELETE FROM workspace_meta WHERE key='driveRetry'",[]).map_err(store::error)?;
     s["driveAccount"] = json!(account);
     store::set_settings(&db, &s)?;
     status(&db)
@@ -335,6 +348,7 @@ struct Job {
     id: Option<String>,
     number: String,
     pdf: Vec<u8>,
+    qr_link: Option<String>,
     day: String,
     attempts: i64,
     account: String,
@@ -346,7 +360,8 @@ fn take_job(store: &Store, account: &str) -> Result<Option<Job>> {
     let now = Utc::now().timestamp();
     let job = tx
         .query_row(
-            "SELECT u.invoice,u.file_id,i.number,i.pdf,u.attempts,COALESCE(u.account,''),i.day
+            "SELECT u.invoice,u.file_id,i.number,i.pdf,u.attempts,COALESCE(u.account,''),i.day,
+         CASE WHEN json_extract(i.data,'$.includeDriveQr') THEN json_extract(i.data,'$.driveQrLink') END
          FROM uploads u JOIN invoices i ON i.id=u.invoice
          WHERE u.status IN ('Queued','Retrying','Uploading') AND u.next_at<=?1 AND u.account=?2
          ORDER BY u.next_at,i.rowid LIMIT 1",
@@ -360,6 +375,7 @@ fn take_job(store: &Store, account: &str) -> Result<Option<Job>> {
                     attempts: r.get(4)?,
                     account: r.get(5)?,
                     day: r.get(6)?,
+                    qr_link: r.get(7)?,
                 })
             },
         )
@@ -383,6 +399,9 @@ fn upload(store: &Store, job: &Job) -> Result<()> {
     }
     let client = client()?;
     let token = access(&client, &creds)?;
+    if let Some(link) = &job.qr_link {
+        return links::upload_qr(store,&client,&token,job,link);
+    }
     let parent = cloud::invoice_folder(store,&client,&token,&job.day)?;
     let id = match &job.id {
         Some(value) if valid_id(value) => value.clone(),
@@ -434,13 +453,14 @@ fn upload(store: &Store, job: &Job) -> Result<()> {
             let old = json_body(google(
                 client
                     .get(format!("{API}/files/{id}"))
-                    .query(&[("fields", "appProperties,trashed")])
+                    .query(&[("fields", "appProperties,trashed,ownedByMe,mimeType")])
                     .bearer_auth(&token)
                     .send(),
                 "Drive upload verification",
             )?)?;
             if old["appProperties"]["invoiceDeskId"].as_str() != Some(job.invoice.as_str())
-                || old["trashed"].as_bool() != Some(false)
+                || old["trashed"].as_bool() != Some(false) || old["ownedByMe"] != true
+                || old["mimeType"] != "application/pdf" || old["appProperties"].get("invoicerBackup").is_some()
             {
                 return Err("The reserved Drive file is unavailable.".into());
             }
@@ -519,52 +539,4 @@ fn valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
-pub fn link(store: &Store, invoice: &str, public: bool) -> Result<String> {
-    let (id, account): (String, String) = store
-        .lock()?
-        .query_row(
-            "SELECT file_id,account FROM uploads WHERE invoice=?1 AND status='Uploaded'",
-            [invoice],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .map_err(|_| "This invoice has no completed Drive upload.")?;
-    if !valid_id(&id) {
-        return Err("Invalid Drive file ID.".into());
-    }
-    if public {
-        let creds = current_credentials(store)?;
-        if creds.account != account {
-            return Err("Reconnect the Drive account that uploaded this invoice.".into());
-        }
-        let client = client()?;
-        let access = access(&client, &creds)?;
-        let url = format!("{API}/files/{id}/permissions");
-        let permissions = json_body(google(
-            client
-                .get(&url)
-                .query(&[("fields", "permissions(type,role,allowFileDiscovery)")])
-                .bearer_auth(&access)
-                .send(),
-            "Drive permissions check",
-        )?)?;
-        let already = permissions["permissions"].as_array().is_some_and(|rows| {
-            rows.iter()
-                .any(|p| p["type"] == "anyone" && p["role"] == "reader")
-        });
-        if !already {
-            google(
-                client
-                    .post(url)
-                    .bearer_auth(access)
-                    .json(&json!({
-                        "type":"anyone","role":"reader","allowFileDiscovery":false
-                    }))
-                    .send(),
-                "Drive link sharing",
-            )?;
-        }
-    }
-    Ok(format!("https://drive.google.com/file/d/{id}/view"))
 }

@@ -22,11 +22,13 @@ pub fn snapshot(db: &mut Connection, from: &str, to: &str) -> Result<Value> {
     {
         let mut stmt = tx.prepare(
             "SELECT i.id, i.number, i.day, i.total,
-                    json_remove(i.data, '$.seller', '$.payment', '$.signedQr', '$.template'),
+                    json_remove(i.data, '$.seller', '$.payment', '$.signedQr', '$.template', '$.driveQrLink'),
                     COALESCE((SELECT SUM(p.amount) FROM payments p
                               WHERE p.invoice=i.id AND p.day<=?2),0),
                     (SELECT COUNT(*) FROM invoice_revisions r WHERE r.invoice=i.id),
-                    i.legacy, json_extract(i.data,'$.seller.gstin')
+                    i.legacy, json_extract(i.data,'$.seller.gstin'),
+                    COALESCE((SELECT SUM(json_extract(p.data,'$.tdsPaise')) FROM payments p
+                              WHERE p.invoice=i.id AND p.day<=?2),0)
              FROM invoices i WHERE i.day BETWEEN ?1 AND ?2 ORDER BY i.day, i.number"
         ).map_err(error)?;
         let mut rows = stmt.query(params![from,to]).map_err(error)?;
@@ -45,6 +47,7 @@ pub fn snapshot(db: &mut Connection, from: &str, to: &str) -> Result<Value> {
                 "data":data, "quote":amounts, "paid":row.get::<_,i64>(5).map_err(error)?,
                 "revision":row.get::<_,i64>(6).map_err(error)?,
                 "legacy":row.get::<_,bool>(7).map_err(error)?,
+                "tdsPaise":row.get::<_,i64>(9).map_err(error)?,
                 "supplierGstin":row.get::<_,Option<String>>(8).map_err(error)?
             }));
         }
@@ -58,7 +61,8 @@ pub fn snapshot(db: &mut Connection, from: &str, to: &str) -> Result<Value> {
                     COALESCE(json_extract(p.data,'$.method'),''),
                     COALESCE(json_extract(p.data,'$.reference'),''),
                     json_extract(i.data,'$.buyer.gstin'), json_extract(i.data,'$.customerId'),
-                    json_extract(i.data,'$.buyer.address'), json_extract(i.data,'$.buyer.address2'), i.id
+                    json_extract(i.data,'$.buyer.address'), json_extract(i.data,'$.buyer.address2'), i.id,
+                    json_extract(p.data,'$.tdsPaise'), json_extract(p.data,'$.tdsRate')
              FROM payments p JOIN invoices i ON i.id=p.invoice
              WHERE p.day BETWEEN ?1 AND ?2 ORDER BY p.day,i.number,p.rowid"
         ).map_err(error)?;
@@ -76,6 +80,8 @@ pub fn snapshot(db: &mut Connection, from: &str, to: &str) -> Result<Value> {
                 "customerId":row.get::<_,Option<String>>(8).map_err(error)?,
                 "address":row.get::<_,Option<String>>(9).map_err(error)?,
                 "address2":row.get::<_,Option<String>>(10).map_err(error)?,
+                "tdsPaise":row.get::<_,Option<i64>>(12).map_err(error)?,
+                "tdsRate":row.get::<_,Option<String>>(13).map_err(error)?,
                 "invoiceId":row.get::<_,String>(11).map_err(error)?
             }));
         }

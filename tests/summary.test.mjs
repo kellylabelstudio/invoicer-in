@@ -34,7 +34,7 @@ test('calendar dates are inclusive and presets handle leap days, year and FY bou
 test('tax components, receipts and customer balances stay separate across the financial year',()=>{
   const invoices=[bill('2026-03-30'),bill(from),bill(to,'utgst'),bill(to,'igst'),bill('2026-04-02')];
   const r=summarize({invoices,receipts},from,to);
-  assert.deepEqual(r.sums,{taxable:30003,cgst:1800,sgst:900,utgst:900,igst:1800,cess:300,tax:5700,total:35703,paid:6000,balance:29703});
+  assert.deepEqual(r.sums,{taxable:30003,cgst:1800,sgst:900,utgst:900,igst:1800,cess:300,gst:5400,tds:0,total:35703,paid:6000,balance:29703});
   assert.equal(r.codes.length,3);
   assert.equal(r.customers.length,1);
   assert.deepEqual(r.customers[0].sums,r.sums);
@@ -148,4 +148,39 @@ test('detailed customer PDF draws only selected activity, without private notes 
   await summaryPdf({report,generated:to,fontBytes,pdfLib:recordingLib,fontkit:require('@pdf-lib/fontkit')});
   for(const term of ['Customer statement','OLD-001','RECEIVED','Freight'])assert.ok(labels.join(' ').includes(term),term);
   assert.doesNotMatch(labels.join(' '),/PRIVATE|UNRELATED/);
+});
+
+test('TDS on period receipts can include older invoices and never changes GST or balances',()=>{
+  const b={...bill(from),tdsPaise:40};
+  const receiptsIn=[{...receipts[0],tdsPaise:100},{...receipts[1],tdsPaise:40},{...receipts[2],tdsPaise:132}];
+  const r=summarize({invoices:[b],receipts:receiptsIn},from,to);
+  assert.equal(r.tds,140);assert.equal(r.sums.tds,40);
+  assert.equal(r.customers[0].sums.tds,40);
+  assert.equal(r.sums.balance,b.total-b.paid);
+  assert.equal(r.sums.gst,1800);assert.equal(r.sums.cess,100);
+  assert.equal(r.sums.taxable+r.sums.gst+r.sums.cess,r.sums.total);
+  assert.throws(()=>summarize({invoices:[],receipts:[{...receipts[0],tdsPaise:-1}]},from,to));
+});
+
+test('both reports show the register and TDS, hiding zero cess even in detailed output',async()=>{
+  const b=bill(from);
+  b.data.items[0].cessRate='0';
+  b.total=b.quote.totals.total=11801;b.quote.totals.cess=0;
+  const raw={invoices:[b],receipts:[{...receipts[1],number:b.number,buyer:b.data.buyer.name,
+    gstin:'TEST',tdsRate:'2',tdsPaise:40}]};
+  const require=createRequire(import.meta.url),pdfLib=require('pdf-lib'),fontkit=require('@pdf-lib/fontkit');
+  const fontBytes=await readFile(new URL('../web/assets/DejaVuSans.ttf',import.meta.url));
+  const reports=[summarize(raw,from,to),customerStatement(raw,from,to,statementCustomers(raw,from,to)[0].key)];
+  for(const report of reports){
+    const labels=[];
+    const recording={...pdfLib,PDFDocument:{async create(){
+      const pdf=await pdfLib.PDFDocument.create(),add=pdf.addPage.bind(pdf);
+      pdf.addPage=size=>{const p=add(size);p.drawText=t=>labels.push(t);return p;};
+      return pdf;
+    }}};
+    await summaryPdf({report,generated:to,fontBytes,pdfLib:recording,fontkit});
+    const text=labels.join(' ');
+    assert.doesNotMatch(text,/cess/i);
+    for(const label of ['GST','TDS','0.40','TDS 2%','INV-0001','CGST','SGST','IGST'])assert.ok(text.includes(label),label);
+  }
 });
