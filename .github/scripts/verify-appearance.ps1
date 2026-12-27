@@ -85,3 +85,14 @@ Write-Host 'Glass, Performance and theme controls passed through Windows accessi
 Activate-InvoicerButton 'Report'
 $null = Find-InvoicerButton 'Save PDF'
 Save-InvoicerScreenshot 'report.png'
+Activate-InvoicerButton 'Expenses'
+$expenseButton = Find-InvoicerButton 'Record expense'
+for ($attempt = 0; $attempt -lt 30 -and -not $expenseButton.Current.IsEnabled; $attempt++) {
+  Start-Sleep -Milliseconds 200
+}
+Activate-InvoicerButton 'Record expense'
+$null = Find-InvoicerButton 'Save expense'
+Save-InvoicerScreenshot 'expense-form.png'
+Activate-InvoicerButton 'Cancel'
+$null = Find-InvoicerButton 'Record expense'
+Write-Host 'Expense register and entry form opened and closed without recording a payment.'

@@ -32,6 +32,14 @@ Choose **Change picture** to set a sidebar photo. The supplier logo on PDFs is c
 
 The date menu starts on **All dates**. Click a summary or payment tab, search and sort columns, then export the matching CSV. Payment status opens the payment history. The page icon exports the saved PDF. Open the row menu for Duplicate, Drive link, Share or upload retries.
 
+## Expenses
+
+Choose **Expenses → Record expense** for money this business has already paid out. Enter the payee, amount in rupees, payment date, category and payment method. Choose a category such as Fuel or Loading & unloading, or type a new one. A bill number, UTR and trip notes are optional. Select **Save expense** or press **Ctrl+S**. No sales invoice or customer is required.
+
+The register shows the total paid out for the matching entries. Search by payee, reference, method or notes, select a category, or set either or both dates. Both dates are inclusive. Choose **Edit** to correct an entry or **Remove** inside the form to remove a record after confirmation.
+
+Expenses are stored separately in each business profile and included in full workspace backups. They stay out of customer statements, invoice reports, invoice balances, GST and receipt TDS. Recording or removing an expense does not move money or reverse a bank payment.
+
 ## UPI and payment records
 
 In **Settings → UPI payments**, enter the business UPI ID and payee name from its payment app, then save. In the invoice editor, choose **Notes → Print a payment QR → UPI**. The printed QR contains a UPI payment request with the invoice amount, number and INR currency. Scan a test invoice and confirm the recipient and amount before sharing it. For an older custom Standard template, load the current Standard A4 preset in Layout editor to add its payment QR section.

@@ -3,6 +3,7 @@
 mod desktop;
 mod display;
 mod drive;
+mod expenses;
 mod invoice;
 mod store;
 mod profiles;
@@ -469,6 +470,21 @@ fn delete_service(data: Data<'_>, id: String) -> Result<()> {
 }
 
 #[tauri::command]
+fn list_expenses(data: Data<'_>) -> Result<Vec<expenses::Expense>> {
+    expenses::list(&*data.lock()?)
+}
+
+#[tauri::command]
+fn save_expense(data: Data<'_>, value: expenses::Expense) -> Result<expenses::Expense> {
+    expenses::save(&*data.lock()?, value)
+}
+
+#[tauri::command]
+fn delete_expense(data: Data<'_>, id: String, revision: u32) -> Result<()> {
+    expenses::delete(&*data.lock()?, &id, revision)
+}
+
+#[tauri::command]
 fn list_payments(data: Data<'_>, invoice: String) -> Result<Vec<Value>> {
     store::payments(&*data.lock()?, &invoice)
 }
@@ -632,6 +648,9 @@ fn main() {
             list_services,
             save_service,
             delete_service,
+            list_expenses,
+            save_expense,
+            delete_expense,
             list_payments,
             save_payment,
             delete_payment,

@@ -1,6 +1,7 @@
 import {ratePoints,withholding,defaultRate,paymentPayload,editReceiptTds,tdsPatch} from './tds.mjs';
 import {route,windowControls,connectTitlebar,paintWindowButton} from './window.mjs';
 import {harbour} from './harbour.mjs';
+import {expensesView, bindExpenses} from './expenses.mjs';
 import {checkPeriod,customerStatement,statementCustomers,presetDates,rupees,summarize} from './summary.mjs';
 import {summaryPdf} from './summary-pdf.mjs';
 import { inPeriod, invoicePeriods, registerRows, shortDay, statusLabel, numberProblem } from './register.mjs';
@@ -98,7 +99,7 @@ function heading(title,subtitle,actions='',eyebrow='Workspace') {
   return `<header class="pagehead"><div><span class="eyebrow">${eyebrow}</span><h1>${title}</h1><p>${subtitle}</p></div><div class="actions">${actions}</div></header>`;
 }
 function panelTitle() {
-  return {invoices:'Invoices',draft:'Invoice editor',customers:'Customers',contact:'Customer details',layout:'Layout editor',settings:'Settings',services:'Services',service:'Service details',payments:'Payments',report:'Report',help:'Help & about'}[state.view];
+  return {invoices:'Invoices',expenses:'Expenses',draft:'Invoice editor',customers:'Customers',contact:'Customer details',layout:'Layout editor',settings:'Settings',services:'Services',service:'Service details',payments:'Payments',report:'Report',help:'Help & about'}[state.view];
 }
 function appearanceControls(compact=false) {
   return `<div class="theme-switch ${compact?'compact':''}" role="group" aria-label="Appearance">${appearanceModes.map(([mode,label,glyph])=>
@@ -126,7 +127,7 @@ const act=(cmd,txt,glyph='',cls='',attrs='')=>'<button type="button" class="'+cl
 const labeled=(name,txt,sym,extra='')=>'<button type="button" data-action="'+name+'" aria-label="'+e(txt)+'" title="'+e(txt)+'" '+extra+'>'+icon(sym)+'</button>';
 function frame(content){
  const book=currentBook(), connected=state.drive.connected;
- const nav=[['invoices','Invoices','invoice'],['customers','Customers','people'],['services','Services','box'],['report','Report','report'],['layout','Layout editor','layout'],['settings','Settings','settings'],['help','Help & about','help']];
+ const nav=[['invoices','Invoices','invoice'],['expenses','Expenses','wallet'],['customers','Customers','people'],['services','Services','box'],['report','Report','report'],['layout','Layout editor','layout'],['settings','Settings','settings'],['help','Help & about','help']];
  const navItem=([id,label,sym])=>{
     const current=state.view===id||id==='invoices'&&['draft','payments'].includes(state.view)||id==='customers'&&state.view==='contact'||id==='services'&&state.view==='service';
     return '<button type="button" data-action="nav" data-id="'+id+'" title="'+label+'" aria-label="'+label+'" '+(current?'aria-current="page"':'')+'>'+icon(sym)+'<span class="label">'+label+'</span></button>';
@@ -136,7 +137,7 @@ function frame(content){
  const draft=state.draft&&!state.draft.editRecord;
  return '<div class="ambient" aria-hidden="true"></div><div class="shell" data-view="'+state.view+'"><aside class="sidebar"><div class="brand" data-tauri-drag-region><img width="39" height="39" src="./assets/app-icon.png" alt=""><div class="brand-text"><strong>Invoicer In</strong><span>Kelly Label Studio</span></div></div>'+
  btn('new',draft?'Open draft':'Create invoice','primary sidebar-create','aria-label="'+(draft?'Open draft':'Create invoice')+'"',draft?'invoice':'plus')+
- '<nav class="nav" aria-label="Main">'+nav.slice(0,5).map(navItem).join('')+'</nav>'+route+'<div class="lower"><nav class="nav" aria-label="Support">'+nav.slice(5).map(navItem).join('')+'</nav><button class="profile" data-ui="profile" aria-haspopup="menu" aria-label="Switch profile · '+e(book.name)+'">'+businessPortrait(book)+'<span class="company">'+e(book.name)+'</span>'+icon('double')+'</button></div></aside>'+
+ '<nav class="nav" aria-label="Main">'+nav.slice(0,-2).map(navItem).join('')+'</nav>'+route+'<div class="lower"><nav class="nav" aria-label="Support">'+nav.slice(-2).map(navItem).join('')+'</nav><button class="profile" data-ui="profile" aria-haspopup="menu" aria-label="Switch profile · '+e(book.name)+'">'+businessPortrait(book)+'<span class="company">'+e(book.name)+'</span>'+icon('double')+'</button></div></aside>'+
  '<main class="workspace"><div class="topbar" data-tauri-drag-region><div class="trail" data-tauri-drag-region><div class="context" data-tauri-drag-region><span class="mini-title" data-tauri-drag-region>Invoicer In</span><div class="crumb-line" data-tauri-drag-region>'+upper+'</div></div>'+(main?act('dates','<span>'+e(invoicePeriods(state.invoices).get(period)||'All dates')+'</span>'+icon('down'),'date','dates'):'')+'</div>'+
  '<div class="topbar-actions">'+act('drive',connected?'Drive connected':'Local only',connected?'okcloud':'lock','cloudstatus '+(connected?'online':''))+
  '<div class="mats"><button type="button" class="glass-toggle" data-action="toggle-glass" data-glass-toggle aria-label="Glass appearance">'+icon('sparkles')+'<span data-glass-label>Glass</span></button><button type="button" class="display-size-button" data-action="display-settings" aria-label="Adjust display size" title="Adjust display size">'+icon('scale')+'<span data-display-size></span></button></div>'+appearanceControls(true)+windowControls+'</div></div><div class="page-body">'+content+'</div></main></div>';
@@ -346,7 +347,7 @@ function filterInvoices(status) {
 }
 async function switchBusiness(id,name){
   if(state.locked||switching)return;
-  if(!['draft','invoices','customers','services','help'].includes(state.view) &&
+  if(!['draft','invoices','expenses','customers','services','help'].includes(state.view) &&
       !await confirm('Switch business?','Unsaved form changes on this page will be lost. Save them first if needed.','Switch business'))return;
   state.locked=true;
   root.inert=true;
@@ -598,7 +599,7 @@ async function cloudAction(action,id,button){
   if(action==='restore'&&!await confirm('Replace '+currentBook().name+'?',
     'Restore '+button.dataset.filename+' from this Google account? This replaces the active workspace and discards unsaved settings. A local safety copy will be saved first. Automatic uploads and daily backups will pause.','Restore workspace'))return;
   if(action==='backup'&&!await confirm('Back up this workspace?',
-    'Upload the saved records and settings for '+currentBook().name+' to '+(state.drive.email||'the connected Google account')+'? The database has no app-level encryption.','Back up now'))return;
+    'Upload saved records, including expenses, and settings for '+currentBook().name+' to '+(state.drive.email||'the connected Google account')+'? The database has no app-level encryption.','Back up now'))return;
   state.locked=true;
   const form=q('#settings-form');
   form.inert=true;
@@ -654,7 +655,7 @@ function settingsView() {
       ${connected?`<p class="notice">Uploads are private by default. Choose a PDF QR in Notes or Share on an individual invoice to allow link viewers.</p>
         ${toggle('driveAuto','Automatic invoice uploads · existing and new PDFs',s.driveAuto)}
         ${toggle('driveDaily','Back up this workspace daily',s.driveDaily)}
-        <p class="muted">Save settings to apply both switches. Daily backups run when this business is open and online. Copies stay in Drive until you remove them.</p>
+        <p class="muted">Save settings to apply both switches. Daily backups include expenses and run when this business is open and online. Copies stay in Drive until you remove them.</p>
         <div class="cloud-tools">
           <div><strong>Invoice PDFs</strong><p id="cloud-count" class="muted"></p><p class="muted">Upload saved PDFs by financial year and month. Existing uploads stay in place. Failed, paused and outdated PDFs for this account are retried.</p>
             ${btn('cloud-queue','Back up existing invoices','','','cloud')}</div>
@@ -679,11 +680,12 @@ function render() {
   hidePopup();
   if(root.querySelector('.shell')?.dataset.view!==state.view)window.scrollTo(0,0);
   if(state.view==='invoices'&&period!=='all'&&!invoicePeriods(state.invoices).has(period))period='all';
-  root.innerHTML = frame({invoices:invoicesView,draft:draftView,customers:customersView,contact:contactView,layout:layoutView,settings:settingsView,services:servicesView,service:serviceView,payments:paymentsView,report:reportView,help:helpView}[state.view]());
+  root.innerHTML = frame({invoices:invoicesView,expenses:()=>expensesView(icon,waves),draft:draftView,customers:customersView,contact:contactView,layout:layoutView,settings:settingsView,services:servicesView,service:serviceView,payments:paymentsView,report:reportView,help:helpView}[state.view]());
   paintWindowButton();
   if(state.view==='payments')showTds();
   if(state.view==='settings')refreshCloudInfo();
   if(state.view==='report')bindReport();
+  if(state.view==='expenses')bindExpenses(q('#expenses'),{invoke,icon,today,confirm,notify,state}).catch(err=>notify(err.message??err,true));
   paintDisplayControls();
   paintColorControls();
   if(state.view==='draft') preview();
@@ -1298,6 +1300,9 @@ async function start() {
     await desktopWindow?.onCloseRequested?.(async event=>{
       event.preventDefault();
       if(state.locked){notify('Finish the current operation before closing.');return;}
+      if(q('#expense-editor[open]')) {
+        if(modal.open || !await confirm('Close Invoicer In?', 'Unsaved expense changes will be lost.', 'Discard and close'))return;
+      }
       try {await persistDraft();await desktopWindow.destroy();}
       catch(error){notify(`Save the draft before closing. ${error.message??error}`,true);}
     });
@@ -1463,7 +1468,7 @@ function helpView() {
   return heading('Help & about','Tools to keep Invoicer In ready for your business.','','Invoicer In')+
     `<div class="panel-list">${section('Invoicer In',`<p>Version <strong>${e(state.info.version??'')}</strong></p><p>Built by <strong>Kelly Label Studio</strong> with an invoicing workflow developed for SSKT Logistics.</p><p class="muted">We share this open-source Windows app to help Indian small businesses create, reuse and manage GST invoices. The source uses the MIT licence.</p>`,btn('project-page','Source code','','data-id="source"')+btn('project-page','Updates & release notes','','data-id="updates"'))}
     ${section('Start menu',`<p>Refresh the app shortcut for this Windows account and open its folder. You can right-click the shortcut and choose <strong>Pin to Start</strong>.</p><p class="muted">Windows manages the pinned area and search results.</p>`,btn('repair-shortcut','Refresh Start menu shortcut'))}
-    ${section('Workspace backup',`<p>Last successful backup</p><strong>${e(last)}</strong><p class="muted">Backups include invoices, PDFs, customers, services and payment records. Restore checks the file and saves a safety copy of your current workspace.</p>${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
+    ${section('Workspace backup',`<p>Last successful backup</p><strong>${e(last)}</strong><p class="muted">Backups include invoices, PDFs, customers, services, receipts and expenses. Restore checks the file and saves a safety copy of your current workspace.</p>${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
     ${section('Keyboard shortcuts',`<div class="shortcut-list"><p><kbd>Ctrl</kbd> + <kbd>N</kbd> New invoice</p><p><kbd>Ctrl</kbd> + <kbd>S</kbd> Save the current form</p><p><kbd>Ctrl</kbd> + <kbd>K</kbd> Focus search</p><p><kbd>Ctrl</kbd> + <kbd>Enter</kbd> Review and issue an invoice</p></div>`)}</div>`;
 }
 function validateDraftFields() {
@@ -1591,7 +1596,7 @@ async function businessAction(action,id,button) {
       state.paymentForm=newPayment(state.invoices.find(r=>r.id===state.paymentInvoice));render();notify('Payment records updated.');
     } finally {state.locked=false;button.disabled=false;}
   } else if(action==='restore') {
-    if(!await confirm('Restore this workspace from a backup?','The selected backup will replace the invoices, contacts, services and payments on this PC. A safety copy is saved first. Google Drive uploads are paused after restore.','Choose backup'))return true;
+    if(!await confirm('Restore this workspace from a backup?','The selected backup will replace the invoices, contacts, services, receipts and expenses in this profile. A safety copy is saved first. Google Drive uploads are paused after restore.','Choose backup'))return true;
     state.locked=true;button.disabled=true;
     try {
       await draftWrite;
@@ -1609,7 +1614,7 @@ async function businessAction(action,id,button) {
 }
 
 document.addEventListener('keydown',event=>{
-  if(!(event.ctrlKey||event.metaKey)||event.altKey||modal.open||businessPanel.open||state.locked)return;
+  if(!(event.ctrlKey||event.metaKey)||event.altKey||modal.open||businessPanel.open||q('#expense-editor[open]')||state.locked)return;
   const key=event.key.toLowerCase();
   if(key==='s'&&document.activeElement?.matches('[data-accent-control]')) {
     const input=document.activeElement;

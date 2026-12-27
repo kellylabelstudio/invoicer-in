@@ -70,6 +70,13 @@ fn initialize(db: &Connection) -> Result<()> {
                  amount INTEGER NOT NULL CHECK(amount>0), day TEXT NOT NULL, data TEXT NOT NULL
              );
              CREATE INDEX IF NOT EXISTS payments_invoice ON payments(invoice);
+             CREATE TABLE IF NOT EXISTS expenses (
+                 id TEXT PRIMARY KEY NOT NULL, day TEXT NOT NULL, payee TEXT NOT NULL,
+                 category TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0),
+                 method TEXT NOT NULL, reference TEXT NOT NULL, notes TEXT NOT NULL,
+                 revision INTEGER NOT NULL CHECK(revision>0)
+             ) STRICT;
+             CREATE INDEX IF NOT EXISTS expenses_day ON expenses(day);
              CREATE TABLE IF NOT EXISTS workspace_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )
         .map_err(error)?;
@@ -842,6 +849,7 @@ pub fn restore_from(db: &mut Connection, path: &Path, safety: &Path) -> Result<(
     customers(&candidate)?;
     services(&candidate)?;
     invoices(&candidate)?;
+    crate::expenses::list(&candidate)?;
     let foreign_errors: i64 = candidate
         .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
             r.get(0)
@@ -1191,7 +1199,7 @@ mod workflow_tests {
         sample_invoice(&mut db);
         backup_to(&db, &root.join("old.sqlite")).unwrap();
         let old = Connection::open(root.join("old.sqlite")).unwrap();
-        old.execute_batch("DROP TABLE payments; DROP TABLE services; DROP TABLE workspace_meta;")
+        old.execute_batch("DROP TABLE expenses; DROP TABLE payments; DROP TABLE services; DROP TABLE workspace_meta;")
             .unwrap();
         drop(old);
         restore_from(
@@ -1202,6 +1210,7 @@ mod workflow_tests {
         .unwrap();
         assert_eq!(invoices(&db).unwrap().len(), 1);
         assert!(services(&db).unwrap().is_empty());
+        assert!(crate::expenses::list(&db).unwrap().is_empty());
         assert!(last_backup(&db).unwrap().is_none());
         drop(db);
         drop(store);
