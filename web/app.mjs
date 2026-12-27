@@ -685,7 +685,7 @@ function render() {
   if(state.view==='payments')showTds();
   if(state.view==='settings')refreshCloudInfo();
   if(state.view==='report')bindReport();
-  if(state.view==='expenses')bindExpenses(q('#expenses'),{invoke,icon,today,confirm,notify,state}).catch(err=>notify(err.message??err,true));
+  if(state.view==='expenses')bindExpenses(q('#expenses'),{invoke,icon,today,confirm,state}).catch(err=>notify(err.message??err,true));
   paintDisplayControls();
   paintColorControls();
   if(state.view==='draft') preview();

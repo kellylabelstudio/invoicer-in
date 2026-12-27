@@ -52,7 +52,7 @@ export function expensesView(icon, waves) {
     </div>
     <section class="card register-card">
       <div class="regtop">
-        <div class="regname"><h2>Expense register</h2></div>
+        <div class="regname"><h2>Expense register</h2><span id="expense-feedback" role="status"></span></div>
         <button id="add-expense" class="primary" type="button" disabled>${icon('plus')}Record expense</button>
       </div>
       <div class="expense-filters">
@@ -122,7 +122,7 @@ function expenseForm(row, records, today, icon) {
   </form>`;
 }
 
-export async function bindExpenses(page, {invoke, icon, today, confirm, notify, state}) {
+export async function bindExpenses(page, {invoke, icon, today, confirm, state}) {
   const find = selector => page.querySelector(selector);
   const dialog = find('#expense-editor');
   const add = find('#add-expense');
@@ -133,6 +133,8 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, notify, 
   const count = find('#expense-count');
   const total = find('#expense-total');
   const clear = find('#expense-clear');
+  const feedback = find('#expense-feedback');
+  let feedbackTimer;
   let records;
   try {
     records = await invoke('list_expenses');
@@ -218,7 +220,10 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, notify, 
         const hidden = !removing && !shown.some(item => item.id === id);
         if (hidden) resetFilters();
         const message = removing ? 'Expense removed.' : row ? 'Expense updated.' : 'Expense saved.';
-        notify(message + (hidden ? ' Filters cleared to show the expense.' : ''));
+        // Keep confirmation away from controls, even on the last visible row.
+        clearTimeout(feedbackTimer);
+        feedback.textContent = message + (hidden ? ' Filters cleared.' : '');
+        feedbackTimer = setTimeout(() => { feedback.textContent = ''; }, 4700);
       } catch (error) {
         errorBox.textContent = error.message ?? error;
         errorBox.scrollIntoView({block:'nearest'});
