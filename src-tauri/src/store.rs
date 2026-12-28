@@ -21,7 +21,14 @@ fn decode(raw: String) -> Result<Value> {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
+        // Existing known workspaces must have a verified local rollback copy
+        // before any schema changes. Unknown/mixed databases are never opened
+        // by an automatic migration or by the Drive worker.
+        let existing = path.is_file() && fs::metadata(path).map_err(|e| e.to_string())?.len() > 0;
         let db = Connection::open(path).map_err(error)?;
+        if crate::expenses::needs_schema_upgrade(&db)? && existing {
+            preupgrade_copy(&db,path)?;
+        }
         initialize(&db)?;
         Ok(Self(Mutex::new(db)))
     }
@@ -34,6 +41,7 @@ impl Store {
 }
 
 fn initialize(db: &Connection) -> Result<()> {
+    crate::expenses::preflight_schema(db)?;
     db.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA foreign_keys=ON;
@@ -809,6 +817,25 @@ fn copy_database(source: &Connection, destination: &mut Connection) -> Result<()
     }
 }
 
+fn preupgrade_copy(source: &Connection, path: &Path) -> Result<()> {
+    let folder=path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or_else(||Path::new("."));
+    let stem=path.file_stem().and_then(|n|n.to_str()).ok_or("Could not identify the workspace for a local rollback backup.")?;
+    let name=format!("{stem}-before-beta18-{}.sqlite",Uuid::new_v4());
+    let temp=tempfile::NamedTempFile::new_in(folder)
+        .map_err(|_| "Could not create a local pre-upgrade backup. No data was migrated.")?;
+    {
+        let mut destination=Connection::open(temp.path()).map_err(error)?;
+        copy_database(source,&mut destination)?;
+        destination.execute_batch("PRAGMA journal_mode=DELETE;").map_err(error)?;
+        let health:String=destination.query_row("PRAGMA integrity_check",[],|r|r.get(0)).map_err(error)?;
+        if health!="ok" { return Err("The pre-upgrade backup could not be verified. No data was migrated.".into()); }
+    }
+    temp.as_file().sync_all().map_err(|_|"Could not flush the pre-upgrade backup. No data was migrated.")?;
+    temp.persist_noclobber(folder.join(name))
+        .map_err(|_|"Could not preserve the pre-upgrade backup. No data was migrated.")?;
+    Ok(())
+}
+
 pub fn restore_from(db: &mut Connection, path: &Path, safety: &Path) -> Result<()> {
     use rusqlite::OpenFlags;
     let source =
@@ -1193,6 +1220,99 @@ mod workflow_tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn reconciles_all_three_original_schemas_with_rollback_copy_and_financial_totals() {
+        use sha2::{Digest,Sha256};
+        for version in [16,171,172] {
+            let root=tempfile::tempdir().unwrap();
+            let path=root.path().join("workspace.sqlite");
+            let seed=Store::open(Path::new(":memory:")).unwrap();
+            let mut seeded=seed.lock().unwrap();
+            let inv=sample_invoice(&mut seeded);
+            save_payment(&mut seeded,&inv,json!({"id":Uuid::new_v4().to_string(),
+                "date":"2020-01-03","method":"Cash","amount":"50","tdsRate":"2"})).unwrap();
+            let expense=Uuid::new_v4().to_string();
+            let vendor=Uuid::new_v4().to_string();
+            let receipt=Uuid::new_v4().to_string();
+            let marker=b"%PDF-1.7\nSYNTHETIC_BETA18_ROLLBACK_CHECK\n%%EOF".to_vec();
+            let digest=format!("{:x}",Sha256::digest(&marker));
+            {
+                let mut fixture=Connection::open(&path).unwrap();
+                copy_database(&seeded,&mut fixture).unwrap();
+                fixture.execute_batch(
+                    "PRAGMA foreign_keys=OFF; DROP TABLE expense_receipts; DROP TABLE expenses; DROP TABLE vendors;
+                     CREATE TABLE expenses(id TEXT PRIMARY KEY NOT NULL,day TEXT NOT NULL,payee TEXT NOT NULL,
+                     category TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0),method TEXT NOT NULL,
+                     reference TEXT NOT NULL,notes TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0)) STRICT;
+                     CREATE INDEX expenses_day ON expenses(day);").unwrap();
+                if version==171 {
+                    fixture.execute_batch(
+                        "CREATE TABLE vendors(id TEXT PRIMARY KEY,name TEXT NOT NULL COLLATE NOCASE UNIQUE,data TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0)) STRICT;
+                         CREATE TABLE expense_vendors(expense TEXT PRIMARY KEY REFERENCES expenses(id) ON DELETE CASCADE,vendor TEXT NOT NULL REFERENCES vendors(id)) STRICT;
+                         CREATE TABLE expense_files(id TEXT PRIMARY KEY,expense TEXT NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,name TEXT NOT NULL,data BLOB NOT NULL CHECK(length(data) BETWEEN 1 AND 5242880)) STRICT;").unwrap();
+                } else if version==172 {
+                    fixture.execute_batch(
+                        "CREATE TABLE vendors(id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,contact TEXT NOT NULL,phone TEXT NOT NULL,
+                         email TEXT NOT NULL,notes TEXT NOT NULL,archived INTEGER NOT NULL CHECK(archived IN (0,1)),revision INTEGER NOT NULL CHECK(revision>0)) STRICT;
+                         ALTER TABLE expenses ADD COLUMN vendor_id TEXT REFERENCES vendors(id) ON DELETE RESTRICT;
+                         CREATE TABLE expense_receipts(id TEXT PRIMARY KEY NOT NULL,expense_id TEXT NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+                         name TEXT NOT NULL,mime TEXT NOT NULL,sha256 TEXT NOT NULL,bytes BLOB NOT NULL CHECK(length(bytes)>0 AND length(bytes)<=10485760),UNIQUE(expense_id,sha256)) STRICT;").unwrap();
+                }
+                fixture.execute("INSERT INTO expenses(id,day,payee,category,amount,method,reference,notes,revision)
+                    VALUES(?1,'2020-01-03','Original payee','Fuel',2000,'Cash','TEST','Historical expense',3)",[&expense]).unwrap();
+                if version==171 {
+                    let v=json!({"id":vendor,"name":"Example Vendor","contact":"Demo","phone":"","email":"",
+                        "gstin":"27ABCDE1234F1Z5","address":"Sample road","category":"Fuel","method":"Cash",
+                        "archived":false,"revision":4});
+                    fixture.execute("INSERT INTO vendors VALUES(?1,'Example Vendor',?2,4)",params![vendor,v.to_string()]).unwrap();
+                    fixture.execute("INSERT INTO expense_vendors VALUES(?1,?2)",params![expense,vendor]).unwrap();
+                    fixture.execute("INSERT INTO expense_files VALUES(?1,?2,'old.pdf',?3)",params![receipt,expense,marker]).unwrap();
+                } else if version==172 {
+                    fixture.execute("INSERT INTO vendors VALUES(?1,'Example Vendor','Demo','','','Existing note',0,4)",[&vendor]).unwrap();
+                    fixture.execute("UPDATE expenses SET vendor_id=?1 WHERE id=?2",params![vendor,expense]).unwrap();
+                    fixture.execute("INSERT INTO expense_receipts VALUES(?1,?2,'old.pdf','application/pdf',?3,?4)",params![receipt,expense,digest,marker]).unwrap();
+                }
+            }
+            let upgraded=Store::open(&path).unwrap();
+            let mut db=upgraded.lock().unwrap();
+            crate::expenses::guard_canonical_schema(&db).unwrap();
+            let snap=crate::report::financial_snapshot(&mut db,"2020-01-01","2020-01-31").unwrap();
+            assert_eq!(snap["invoices"][0]["total"],11800);
+            assert_eq!(snap["receipts"][0]["paise"],5000);
+            assert_eq!(snap["receipts"][0]["tdsPaise"],100);
+            assert_eq!(snap["expenses"][0]["paise"],2000);
+            assert_eq!(invoices(&db).unwrap()[0].balance,6800);
+            let before:Vec<_>=fs::read_dir(root.path()).unwrap().flatten().map(|e|e.path())
+                .filter(|p|p.file_name().unwrap().to_string_lossy().contains("before-beta18")).collect();
+            assert_eq!(before.len(),1);
+            let original=Connection::open_with_flags(&before[0],rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            assert!(crate::expenses::needs_schema_upgrade(&original).unwrap());
+            drop(original);
+            if version!=16 {
+                let v=crate::expenses::list_vendors(&db).unwrap().remove(0);
+                assert_eq!(v.id,vendor);
+                assert_eq!(v.revision,4);
+                assert_eq!(v.category,if version==171{"Fuel"}else{""});
+                assert_eq!(v.notes,if version==172{"Existing note"}else{""});
+                assert_eq!(crate::expenses::get_receipt(&db,&expense,&receipt).unwrap().1,marker);
+            }
+            let cloud=root.path().join("cloud.sqlite");
+            db.execute("VACUUM INTO ?1",[cloud.to_string_lossy().as_ref()]).unwrap();
+            crate::expenses::exclude_receipts_from_cloud_snapshot(&cloud).unwrap();
+            assert!(!fs::read(&cloud).unwrap().windows(marker.len()).any(|bytes|bytes==marker.as_slice()));
+            // Also exercise the original-schema safety copy as a restore source.
+            let target=Store::open(Path::new(":memory:")).unwrap();
+            let mut restored=target.lock().unwrap();
+            restore_from(&mut restored,&before[0],&root.path().join("replace-safety.sqlite")).unwrap();
+            assert_eq!(crate::report::financial_snapshot(&mut restored,"2020-01-01","2020-01-31").unwrap(),snap);
+            if version!=16 { assert_eq!(crate::expenses::get_receipt(&restored,&expense,&receipt).unwrap().1,marker); }
+            drop(db);drop(upgraded);
+            let reopened=Store::open(&path).unwrap();
+            assert_eq!(fs::read_dir(root.path()).unwrap().flatten().filter(|e|e.file_name().to_string_lossy().contains("before-beta18")).count(),1);
+            drop(reopened);
+        }
+    }
+
+    #[test]
     fn restores_a_backup_from_before_services_and_payments_existed() {
         let root = std::env::temp_dir().join(format!("invoicer-old-backup-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
@@ -1201,7 +1321,7 @@ mod workflow_tests {
         sample_invoice(&mut db);
         backup_to(&db, &root.join("old.sqlite")).unwrap();
         let old = Connection::open(root.join("old.sqlite")).unwrap();
-        old.execute_batch("DROP TABLE expenses; DROP TABLE payments; DROP TABLE services; DROP TABLE workspace_meta;")
+        old.execute_batch("DROP TABLE expense_receipts; DROP TABLE expenses; DROP TABLE vendors; DROP TABLE payments; DROP TABLE services; DROP TABLE workspace_meta;")
             .unwrap();
         drop(old);
         restore_from(

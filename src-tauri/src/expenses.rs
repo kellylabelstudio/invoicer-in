@@ -143,35 +143,210 @@ fn valid_id(id: &str) -> bool {
 const MAX_RECEIPT_BYTES: usize = 10 * 1024 * 1024;
 const MAX_RECEIPTS: i64 = 5;
 
-pub fn initialize(db: &Connection) -> Result<()> {
+
+const SCHEMA_ERROR: &str = "The expense/vendor database has mixed, unsupported or inconsistent schemas. Keep the original database and restore a verified backup before upgrading.";
+
+fn columns(db: &Connection, table: &str) -> Result<Vec<String>> {
+    let mut stmt = db.prepare("SELECT name FROM pragma_table_info(?1) ORDER BY name").map_err(error)?;
+    let rows = stmt.query_map([table], |r| r.get(0)).map_err(error)?;
+    rows.collect::<rusqlite::Result<Vec<String>>>().map_err(error)
+}
+
+fn matches_columns(actual: &[String], expected: &[&str]) -> bool {
+    let mut expected = expected.to_vec();
+    expected.sort_unstable();
+    actual.iter().map(String::as_str).eq(expected)
+}
+
+const EXPENSE_BASE: &[&str] = &["id","day","payee","category","amount","method","reference","notes","revision"];
+const EXPENSE_CANON: &[&str] = &["id","day","payee","category","amount","method","reference","notes","revision","vendor_id"];
+const VENDOR_LEGACY: &[&str] = &["id","name","data","revision"];
+const VENDOR_BASE: &[&str] = &["id","name","contact","phone","email","notes","archived","revision"];
+const VENDOR_CANON: &[&str] = &["id","name","contact","phone","email","notes","archived","revision","gstin","address","category","method"];
+const RECEIPTS: &[&str] = &["id","expense_id","name","mime","sha256","bytes"];
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum ExpenseSchema { Beta16, Legacy, Normalized, Canonical }
+
+fn schema(db: &Connection) -> Result<ExpenseSchema> {
+    let expenses = columns(db,"expenses")?;
+    let vendors = columns(db,"vendors")?;
+    let links = columns(db,"expense_vendors")?;
+    let files = columns(db,"expense_files")?;
+    let receipts = columns(db,"expense_receipts")?;
+    let temp = columns(db,"vendors_migration_legacy")?;
+    if !temp.is_empty() { return Err(SCHEMA_ERROR.into()); }
+    if matches_columns(&expenses,EXPENSE_BASE) {
+        if vendors.is_empty() && links.is_empty() && files.is_empty() && receipts.is_empty() {
+            return Ok(ExpenseSchema::Beta16);
+        }
+        if matches_columns(&vendors,VENDOR_LEGACY) &&
+           matches_columns(&links,&["expense","vendor"]) &&
+           matches_columns(&files,&["id","expense","name","data"]) && receipts.is_empty() {
+            return Ok(ExpenseSchema::Legacy);
+        }
+    }
+    if matches_columns(&expenses,EXPENSE_CANON) && links.is_empty() && files.is_empty() &&
+        matches_columns(&receipts,RECEIPTS) {
+        if matches_columns(&vendors,VENDOR_BASE) { return Ok(ExpenseSchema::Normalized); }
+        if matches_columns(&vendors,VENDOR_CANON) { return Ok(ExpenseSchema::Canonical); }
+    }
+    Err(SCHEMA_ERROR.into())
+}
+
+pub fn preflight_schema(db: &Connection) -> Result<()> {
+    // Older workspaces and blank databases can lack the expenses table entirely.
+    if columns(db,"expenses")?.is_empty() {
+        for table in ["vendors","expense_vendors","expense_files","expense_receipts","vendors_migration_legacy"] {
+            if !columns(db,table)?.is_empty() { return Err(SCHEMA_ERROR.into()); }
+        }
+        return Ok(());
+    }
+    schema(db).map(|_| ())
+}
+
+pub fn needs_schema_upgrade(db: &Connection) -> Result<bool> {
+    preflight_schema(db)?;
+    if columns(db,"expenses")?.is_empty() { return Ok(true); }
+    Ok(schema(db)? != ExpenseSchema::Canonical)
+}
+
+pub fn guard_canonical_schema(db: &Connection) -> Result<()> {
+    if schema(db)? != ExpenseSchema::Canonical { return Err(SCHEMA_ERROR.into()); }
+    Ok(())
+}
+
+// Workspace backups are only allowed for this application's known schema.
+pub fn guard_cloud_receipt_schema(db: &Connection) -> Result<()> {
+    guard_canonical_schema(db)?;
+    let unexpected: bool=db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type IN ('table','trigger','view')
+        AND substr(name,1,7)!='sqlite_' AND (type!='table' OR name NOT IN
+         ('settings','draft','customers','invoices','invoice_edit_drafts','invoice_revisions',
+          'uploads','qr_grants','services','next_tds','payments','expenses','workspace_meta','vendors','expense_receipts')))",
+        [],|r|r.get(0)).map_err(error)?;
+    if unexpected { return Err("Unexpected workspace tables or objects. Cloud backup stopped; keep a local copy.".into()); }
+    Ok(())
+}
+
+fn create_canonical(db: &Connection) -> Result<()> {
     db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS vendors (
+        "CREATE TABLE vendors (
              id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, contact TEXT NOT NULL,
              phone TEXT NOT NULL, email TEXT NOT NULL, notes TEXT NOT NULL,
              archived INTEGER NOT NULL CHECK(archived IN (0,1)),
-             revision INTEGER NOT NULL CHECK(revision>0)
-         ) STRICT;"
-    ).map_err(error)?;
-    let has_vendor_id: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('expenses') WHERE name='vendor_id')",
-        [], |row| row.get(0)
-    ).map_err(error)?;
-    if !has_vendor_id {
-        db.execute_batch(
-            "ALTER TABLE expenses ADD COLUMN vendor_id TEXT REFERENCES vendors(id) ON DELETE RESTRICT;"
-        ).map_err(error)?;
-    }
-    db.execute_batch(
-        "CREATE INDEX IF NOT EXISTS expenses_vendor ON expenses(vendor_id);
-         CREATE TABLE IF NOT EXISTS expense_receipts (
+             revision INTEGER NOT NULL CHECK(revision>0),
+             gstin TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+             category TEXT NOT NULL DEFAULT '', method TEXT NOT NULL DEFAULT ''
+         ) STRICT;
+         ALTER TABLE expenses ADD COLUMN vendor_id TEXT REFERENCES vendors(id) ON DELETE RESTRICT;
+         CREATE INDEX expenses_vendor ON expenses(vendor_id);
+         CREATE TABLE expense_receipts (
              id TEXT PRIMARY KEY NOT NULL,
              expense_id TEXT NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
              name TEXT NOT NULL, mime TEXT NOT NULL, sha256 TEXT NOT NULL,
-             bytes BLOB NOT NULL CHECK(length(bytes)>0 AND length(bytes)<=10485760),
-             UNIQUE(expense_id, sha256)
-         ) STRICT;"
+             bytes BLOB NOT NULL CHECK(length(bytes)>0 AND length(bytes)<=10485760)
+         ) STRICT;
+         CREATE INDEX receipt_digest ON expense_receipts(expense_id,sha256);"
     ).map_err(error)?;
     Ok(())
+}
+
+fn migrate_legacy(db: &Connection) -> Result<()> {
+    // Rename legacy parent first: SQLite retargets its dependent foreign keys.
+    db.execute_batch("ALTER TABLE vendors RENAME TO vendors_migration_legacy;").map_err(error)?;
+    create_canonical(db)?;
+    {
+        let mut stmt = db.prepare("SELECT id,name,data,revision FROM vendors_migration_legacy").map_err(error)?;
+        let mut rows = stmt.query([]).map_err(error)?;
+        while let Some(row) = rows.next().map_err(error)? {
+            let vendor: Vendor = serde_json::from_str(&row.get::<_,String>(2).map_err(error)?)
+                .map_err(|_| SCHEMA_ERROR)?;
+            vendor.validate()?;
+            if vendor.id != row.get::<_,String>(0).map_err(error)? ||
+               vendor.name != row.get::<_,String>(1).map_err(error)? ||
+               vendor.revision == 0 || vendor.revision != row.get::<_,u32>(3).map_err(error)? {
+                return Err(SCHEMA_ERROR.into());
+            }
+            db.execute(
+                "INSERT INTO vendors(id,name,contact,phone,email,notes,archived,revision,gstin,address,category,method)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                params![vendor.id,vendor.name,vendor.contact,vendor.phone,vendor.email,vendor.notes,
+                        vendor.archived,vendor.revision,vendor.gstin,vendor.address,vendor.category,vendor.method]
+            ).map_err(error)?;
+        }
+    }
+    {
+        let mut stmt = db.prepare("SELECT expense,vendor FROM expense_vendors").map_err(error)?;
+        let links = stmt.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(error)?;
+        for row in links {
+            let (expense,vendor) = row.map_err(error)?;
+            if !valid_id(&expense) || !valid_id(&vendor) ||
+               db.execute("UPDATE expenses SET vendor_id=?2 WHERE id=?1 AND vendor_id IS NULL AND EXISTS(SELECT 1 FROM vendors WHERE id=?2)",
+                          params![expense,vendor]).map_err(error)? != 1 { return Err(SCHEMA_ERROR.into()); }
+        }
+    }
+    {
+        let malformed: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM expense_files WHERE typeof(data)!='blob' OR length(data) NOT BETWEEN 1 AND 5242880)
+             OR EXISTS(SELECT 1 FROM expense_files GROUP BY expense HAVING count(*)>5 OR sum(length(data))>10485760)",
+             [], |r|r.get(0)).map_err(error)?;
+        if malformed { return Err(SCHEMA_ERROR.into()); }
+        let mut stmt = db.prepare("SELECT id,expense,name,data FROM expense_files ORDER BY rowid").map_err(error)?;
+        let mut rows = stmt.query([]).map_err(error)?;
+        while let Some(row) = rows.next().map_err(error)? {
+            let id: String = row.get(0).map_err(error)?;
+            let expense: String = row.get(1).map_err(error)?;
+            let name: String = row.get(2).map_err(error)?;
+            let bytes: Vec<u8> = row.get(3).map_err(error)?;
+            let mime = receipt_mime(&name,&bytes)?;
+            if !valid_id(&id) || !valid_id(&expense) { return Err(SCHEMA_ERROR.into()); }
+            db.execute("INSERT INTO expense_receipts(id,expense_id,name,mime,sha256,bytes)
+                        VALUES(?1,?2,?3,?4,?5,?6)",
+                       params![id,expense,name,mime,receipt_hash(&bytes),bytes]).map_err(error)?;
+        }
+    }
+    db.execute_batch("DROP TABLE expense_files; DROP TABLE expense_vendors; DROP TABLE vendors_migration_legacy;")
+        .map_err(error)?;
+    Ok(())
+}
+
+pub fn initialize(db: &Connection) -> Result<()> {
+    let tx = db.unchecked_transaction().map_err(error)?;
+    let original = schema(&tx)?;
+    match original {
+        ExpenseSchema::Beta16 => create_canonical(&tx)?,
+        ExpenseSchema::Legacy => {
+            migrate_legacy(&tx)?;
+            let existing: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE id=1)",[],|r|r.get(0)).map_err(error)?;
+            if existing {
+                let mut settings = crate::store::settings(&tx)?;
+                if !settings.is_object() { return Err(SCHEMA_ERROR.into()); }
+                settings["driveAuto"] = serde_json::json!(false);
+                settings["driveDaily"] = serde_json::json!(false);
+                crate::store::set_settings(&tx,&settings)?;
+            }
+            if !columns(&tx,"uploads")?.is_empty() {
+                tx.execute("UPDATE uploads SET status='Paused',message='Beta 18 migration. Review Drive settings and retry explicitly.' WHERE status IN ('Queued','Retrying','Uploading','Failed')",[]).map_err(error)?;
+            }
+        },
+        ExpenseSchema::Normalized => tx.execute_batch(
+            "ALTER TABLE vendors ADD COLUMN gstin TEXT NOT NULL DEFAULT '';
+             ALTER TABLE vendors ADD COLUMN address TEXT NOT NULL DEFAULT '';
+             ALTER TABLE vendors ADD COLUMN category TEXT NOT NULL DEFAULT '';
+             ALTER TABLE vendors ADD COLUMN method TEXT NOT NULL DEFAULT '';"
+        ).map_err(error)?,
+        ExpenseSchema::Canonical => {}
+    }
+    guard_canonical_schema(&tx)?;
+    // Validate on changes (including imported files) before committing.
+    // Already-canonical opens also reject structurally incompatible tables.
+    if original != ExpenseSchema::Canonical { list(&tx)?; validate_related(&tx)?; }
+    let invalid: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check WHERE \"table\" IN ('expenses','expense_receipts','vendors'))",
+        [], |r|r.get(0)).map_err(error)?;
+    if invalid { return Err(SCHEMA_ERROR.into()); }
+    tx.commit().map_err(error)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -182,7 +357,16 @@ pub struct Vendor {
     pub contact: String,
     pub phone: String,
     pub email: String,
+    #[serde(default)]
     pub notes: String,
+    #[serde(default)]
+    pub gstin: String,
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub method: String,
     pub archived: bool,
     pub revision: u32,
 }
@@ -200,6 +384,10 @@ impl Vendor {
             ("phone", &self.phone, 60, false),
             ("email", &self.email, 254, false),
             ("notes", &self.notes, 500, false),
+            ("GSTIN", &self.gstin, 15, false),
+            ("address", &self.address, 500, false),
+            ("category", &self.category, 60, false),
+            ("method", &self.method, 30, false),
         ] {
             if required && text.trim().is_empty() {
                 return Err(format!("Enter the vendor {label}."));
@@ -208,18 +396,25 @@ impl Vendor {
                 return Err(format!("Check the vendor {label} and use at most {limit} characters."));
             }
         }
+        if !self.gstin.is_empty() && (self.gstin.len()!=15 || !self.gstin.bytes().all(|c|c.is_ascii_alphanumeric())) {
+            return Err("Enter a 15-character GSTIN or leave it blank.".into());
+        }
+        if !self.method.is_empty() && !matches!(self.method.as_str(), "Cash" | "UPI" | "Bank transfer" | "Card" | "Cheque" | "Other") {
+            return Err("Choose a valid payment method.".into());
+        }
         Ok(())
     }
 }
 
 pub fn list_vendors(db: &Connection) -> Result<Vec<Vendor>> {
     let mut stmt = db.prepare(
-        "SELECT id,name,contact,phone,email,notes,archived,revision
+        "SELECT id,name,contact,phone,email,notes,archived,revision,gstin,address,category,method
          FROM vendors ORDER BY archived, name COLLATE NOCASE, id"
     ).map_err(error)?;
     let rows = stmt.query_map([], |row| Ok(Vendor {
         id: row.get(0)?, name: row.get(1)?, contact: row.get(2)?, phone: row.get(3)?,
         email: row.get(4)?, notes: row.get(5)?, archived: row.get(6)?, revision: row.get(7)?,
+        gstin: row.get(8)?, address: row.get(9)?, category: row.get(10)?, method: row.get(11)?,
     })).map_err(error)?;
     rows.map(|row| {
         let vendor = row.map_err(error)?;
@@ -235,19 +430,23 @@ pub fn save_vendor(db: &Connection, mut value: Vendor) -> Result<Vendor> {
     value.phone = value.phone.trim().to_owned();
     value.email = value.email.trim().to_owned();
     value.notes = value.notes.trim().to_owned();
+    value.gstin = value.gstin.trim().to_ascii_uppercase();
+    value.address = value.address.trim().to_owned();
+    value.category = value.category.trim().to_owned();
+    value.method = value.method.trim().to_owned();
     value.validate()?;
     let next = value.revision.checked_add(1).ok_or(STALE_VENDOR)?;
     let updated = if value.revision == 0 {
         db.execute(
-            "INSERT INTO vendors(id,name,contact,phone,email,notes,archived,revision)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,1) ON CONFLICT(id) DO NOTHING",
-            params![value.id,value.name,value.contact,value.phone,value.email,value.notes,value.archived]
+            "INSERT INTO vendors(id,name,contact,phone,email,notes,archived,revision,gstin,address,category,method)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,1,?8,?9,?10,?11) ON CONFLICT(id) DO NOTHING",
+            params![value.id,value.name,value.contact,value.phone,value.email,value.notes,value.archived,value.gstin,value.address,value.category,value.method]
         )
     } else {
         db.execute(
             "UPDATE vendors SET name=?2,contact=?3,phone=?4,email=?5,notes=?6,archived=?7,
-             revision=revision+1 WHERE id=?1 AND revision=?8",
-            params![value.id,value.name,value.contact,value.phone,value.email,value.notes,value.archived,value.revision]
+             gstin=?9,address=?10,category=?11,method=?12,revision=revision+1 WHERE id=?1 AND revision=?8",
+            params![value.id,value.name,value.contact,value.phone,value.email,value.notes,value.archived,value.revision,value.gstin,value.address,value.category,value.method]
         )
     }.map_err(error)?;
     if updated != 1 { return Err(STALE_VENDOR.into()); }
@@ -277,7 +476,7 @@ pub struct SelectedReceipt {
 fn receipt_mime(name: &str, bytes: &[u8]) -> Result<&'static str> {
     // The native dialog supplies the selected file path. Retain only a safe
     // basename; never interpret a saved name as a path or launch it.
-    if name.is_empty() || name.starts_with('.') || name.chars().count() > 180 ||
+    if name.is_empty() || name.chars().count() > 180 ||
         name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
         return Err("Choose a receipt with a valid filename.".into());
     }
@@ -426,10 +625,12 @@ pub fn validate_related(db: &Connection) -> Result<()> {
 // the uploader hashes the finished, compacted snapshot.
 pub fn exclude_receipts_from_cloud_snapshot(path: &Path) -> Result<()> {
     let db = Connection::open(path).map_err(error)?;
+    guard_cloud_receipt_schema(&db)?;
     db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON;").map_err(error)?;
-    if db.execute("DELETE FROM expense_receipts", []).map_err(error)? > 0 {
-        db.execute_batch("VACUUM;").map_err(error)?;
-    }
+    db.execute("DELETE FROM expense_receipts", []).map_err(error)?;
+    db.execute_batch("VACUUM;").map_err(error)?;
+    let remaining: i64 = db.query_row("SELECT count(*) FROM expense_receipts",[],|r|r.get(0)).map_err(error)?;
+    if remaining != 0 { return Err("Receipt exclusion failed. Cloud backup stopped.".into()); }
     Ok(())
 }
 
@@ -523,13 +724,122 @@ mod tests {
     fn vendor_sample() -> Vendor {
         Vendor {
             id: Uuid::new_v4().to_string(), name: " Demo Vendor ".into(), contact: "Accounts".into(),
-            phone: "".into(), email: "".into(), notes: "Example vendor".into(), archived: false, revision: 0,
+            phone: "".into(), email: "".into(), notes: "Example vendor".into(), gstin:String::new(), address:String::new(), category:String::new(), method:String::new(), archived: false, revision: 0,
         }
     }
 
     fn receipt_sample(path: &Path, suffix: &str) -> SelectedReceipt {
         std::fs::write(path, format!("%PDF-1.7\nTEST RECEIPT {suffix}\n%%EOF")).unwrap();
         read_selected_receipt(path).unwrap()
+    }
+
+
+    fn legacy_fixture(db: &Connection) -> (Expense, Vendor, String, String, Vec<u8>) {
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TABLE expenses(id TEXT PRIMARY KEY NOT NULL,day TEXT NOT NULL,payee TEXT NOT NULL,
+             category TEXT NOT NULL,amount INTEGER NOT NULL,method TEXT NOT NULL,reference TEXT NOT NULL,
+             notes TEXT NOT NULL,revision INTEGER NOT NULL) STRICT;
+             CREATE TABLE settings(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
+             CREATE TABLE vendors(id TEXT PRIMARY KEY,name TEXT NOT NULL COLLATE NOCASE UNIQUE,data TEXT NOT NULL,
+             revision INTEGER NOT NULL) STRICT;
+             CREATE TABLE expense_vendors(expense TEXT PRIMARY KEY REFERENCES expenses(id) ON DELETE CASCADE,
+             vendor TEXT NOT NULL REFERENCES vendors(id)) STRICT;
+             CREATE TABLE expense_files(id TEXT PRIMARY KEY,expense TEXT NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+             name TEXT NOT NULL,data BLOB NOT NULL) STRICT;"
+        ).unwrap();
+        let e=sample();
+        db.execute("INSERT INTO expenses VALUES(?1,?2,?3,?4,?5,?6,?7,?8,7)",
+            params![e.id,e.day,e.payee,e.category,e.paise,e.method,e.reference,e.notes]).unwrap();
+        let v=Vendor { revision:9, archived:true, gstin:"27ABCDE1234F1Z5".into(), address:"Sample address".into(),
+            category:"Fuel".into(), method:"UPI".into(), ..vendor_sample() };
+        let mut value=serde_json::to_value(&v).unwrap();
+        value.as_object_mut().unwrap().remove("notes"); // original PR1 JSON has no notes
+        db.execute("INSERT INTO vendors VALUES(?1,?2,?3,?4)",params![v.id,v.name,value.to_string(),v.revision]).unwrap();
+        db.execute("INSERT INTO expense_vendors VALUES(?1,?2)",params![e.id,v.id]).unwrap();
+        let id=Uuid::new_v4().to_string(); let duplicate=Uuid::new_v4().to_string();
+        let bytes=b"%PDF-1.7\nSYNTHETIC\n%%EOF".to_vec();
+        for key in [&id,&duplicate] {
+            db.execute("INSERT INTO expense_files VALUES(?1,?2,'receipt.pdf',?3)",params![key,e.id,bytes]).unwrap();
+        }
+        db.execute("INSERT INTO settings VALUES(1,'{\"driveDaily\":true,\"driveAuto\":true,\"seller\":{\"name\":\"Demo\"}}')",[]).unwrap();
+        (e,v,id,duplicate,bytes)
+    }
+
+    #[test]
+    fn migrates_pr1_expense_vendors_and_duplicate_receipts_without_data_loss() {
+        let db=Connection::open_in_memory().unwrap();
+        let (e,v,id,duplicate,bytes)=legacy_fixture(&db);
+        preflight_schema(&db).unwrap();
+        initialize(&db).unwrap();
+        guard_canonical_schema(&db).unwrap();
+        initialize(&db).unwrap();
+        let vendor=Vendor{notes:String::new(),..v.clone()};
+        assert_eq!(list_vendors(&db).unwrap(),vec![vendor]);
+        let original=Expense{revision:7,vendor_id:Some(v.id),..e.clone()};
+        assert_eq!(list(&db).unwrap(),vec![original]);
+        assert_eq!(get_receipt(&db,&e.id,&id).unwrap().1,bytes);
+        assert_eq!(get_receipt(&db,&e.id,&duplicate).unwrap().1,bytes);
+        let settings=crate::store::settings(&db).unwrap();
+        assert_eq!(settings["driveAuto"],false);
+        assert_eq!(settings["driveDaily"],false);
+        assert_eq!(settings["seller"]["name"],"Demo");
+        assert!(columns(&db,"expense_files").unwrap().is_empty());
+        assert!(columns(&db,"expense_vendors").unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejects_mixed_schema_or_bad_legacy_file_transactionally() {
+        let db=Connection::open_in_memory().unwrap();
+        let (_,_,id,_,_)=legacy_fixture(&db);
+        db.execute_batch("CREATE TABLE expense_receipts(id TEXT PRIMARY KEY);").unwrap();
+        assert!(preflight_schema(&db).is_err());
+        assert!(initialize(&db).is_err());
+        db.execute_batch("DROP TABLE expense_receipts;").unwrap();
+        db.execute("UPDATE expense_files SET data=x'ff' WHERE id=?1",[id]).unwrap();
+        assert!(initialize(&db).is_err());
+        assert_eq!(schema(&db).unwrap(),ExpenseSchema::Legacy);
+        assert_eq!(db.query_row("SELECT count(*) FROM expense_files",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+        assert_eq!(crate::store::settings(&db).unwrap()["driveAuto"],true);
+    }
+
+    #[test]
+    fn upgrades_pr2_normalized_vendor_fields_and_keeps_receipts() {
+        let db=Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TABLE vendors(id TEXT PRIMARY KEY,name TEXT NOT NULL,contact TEXT NOT NULL,phone TEXT NOT NULL,
+             email TEXT NOT NULL,notes TEXT NOT NULL,archived INTEGER NOT NULL,revision INTEGER NOT NULL) STRICT;
+             CREATE TABLE expenses(id TEXT PRIMARY KEY,day TEXT NOT NULL,payee TEXT NOT NULL,category TEXT NOT NULL,
+             amount INTEGER NOT NULL,method TEXT NOT NULL,reference TEXT NOT NULL,notes TEXT NOT NULL,revision INTEGER NOT NULL,
+             vendor_id TEXT REFERENCES vendors(id)) STRICT;
+             CREATE TABLE expense_receipts(id TEXT PRIMARY KEY,expense_id TEXT NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+             name TEXT NOT NULL,mime TEXT NOT NULL,sha256 TEXT NOT NULL,bytes BLOB NOT NULL, UNIQUE(expense_id,sha256)) STRICT;"
+        ).unwrap();
+        let v=vendor_sample(); let e=sample(); let id=Uuid::new_v4().to_string();
+        db.execute("INSERT INTO vendors VALUES(?1,?2,?3,?4,?5,?6,0,3)",
+            params![v.id,v.name,v.contact,v.phone,v.email,v.notes]).unwrap();
+        db.execute("INSERT INTO expenses VALUES(?1,?2,?3,?4,?5,?6,?7,?8,4,?9)",
+            params![e.id,e.day,e.payee,e.category,e.paise,e.method,e.reference,e.notes,v.id]).unwrap();
+        let bytes=b"%PDF-1.7\nSYNTHETIC\n%%EOF".to_vec();
+        db.execute("INSERT INTO expense_receipts VALUES(?1,?2,'receipt.pdf','application/pdf',?3,?4)",
+            params![id,e.id,receipt_hash(&bytes),bytes]).unwrap();
+        initialize(&db).unwrap();
+        initialize(&db).unwrap();
+        assert_eq!(list_vendors(&db).unwrap(),vec![Vendor{revision:3,..v.clone()}]);
+        assert_eq!(list(&db).unwrap(),vec![Expense{revision:4,vendor_id:Some(v.id),..e.clone()}]);
+        assert_eq!(get_receipt(&db,&e.id,&id).unwrap().1,bytes);
+    }
+
+    #[test]
+    fn cloud_backup_refuses_mixed_or_unexpected_schema_before_touching_files() {
+        let store=store::Store::open(Path::new(":memory:")).unwrap();
+        let db=store.lock().unwrap();
+        guard_cloud_receipt_schema(&db).unwrap();
+        db.execute_batch("CREATE TABLE expense_files(id TEXT PRIMARY KEY,data BLOB);").unwrap();
+        assert!(guard_cloud_receipt_schema(&db).is_err());
+        db.execute_batch("DROP TABLE expense_files; CREATE TABLE unexpected_private_files(data BLOB);").unwrap();
+        assert!(guard_cloud_receipt_schema(&db).is_err());
     }
 
     #[test]

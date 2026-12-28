@@ -27,3 +27,22 @@
 :root .shell .sidebar .nav button{min-height:40px}
 @media(max-height:780px){:root .shell .sidebar .nav button{min-height:34px}:root .shell .sidebar .sidebar-create{margin-bottom:12px}.route-space{display:none}}
 @media(max-width:590px){.vendor-overview{gap:8px}.vendor-overview strong{font-size:24px}#vendor-editor{padding:16px}:root .shell .sidebar .nav{flex-wrap:wrap;justify-content:center}#expense-category-summary{padding-inline:15px}}
+
+.vendor-list .vendor-row{padding:18px 22px;border-top:1px solid var(--border)}
+.vendor-row-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,auto) auto;align-items:center;gap:18px}
+.vendor-info{min-width:0;overflow-wrap:anywhere}
+.vendor-info h3{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px}
+.vendor-info small,.vendor-paid small{display:block;font-size:12px;color:var(--muted);margin-top:4px}
+.vendor-paid b{font-size:16px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.vendor-row details{margin-top:10px}
+.vendor-row summary{cursor:pointer;color:var(--accent-ink);font-weight:600;font-size:12px}
+.vendor-history{display:grid;gap:4px;margin-top:8px;max-height:220px;overflow:auto}
+.vendor-history>div{display:grid;grid-template-columns:92px minmax(0,1fr) auto;gap:10px;padding:7px;border-radius:8px;background:var(--surface-raised);font-size:12px;overflow-wrap:anywhere}
+.vendor-history b{text-align:right}
+.vendor-hint{padding:12px 22px}
+#expense-editor .receipt-row{flex-wrap:wrap}
+#expense-editor .receipt-row img{max-width:100%;max-height:260px;object-fit:contain;flex-basis:100%;border:1px solid var(--border);border-radius:10px}
+@media(max-width:850px){.vendor-row-main{grid-template-columns:minmax(0,1fr) auto}.vendor-row-main .actions{grid-column:1/-1;flex-wrap:wrap}.vendor-list .vendor-row{padding:14px}}
+@media(max-width:540px){.vendor-row-main{grid-template-columns:1fr}.vendor-history>div{grid-template-columns:1fr}.vendor-history b{text-align:left}}
+
+.report-heading>button{margin-top:10px}

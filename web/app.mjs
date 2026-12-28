@@ -211,7 +211,7 @@ function panel(title,html){
 function reportView(){
   const seller=state.settings.seller??{};
   const [from,to]=presetDates(period,today());
-  return `<header class="report-heading"><h1>Report</h1><p>Choose a period and preview the figures before saving a PDF.</p></header>
+  return `<header class="report-heading"><h1>Report</h1><p>Choose a period and preview the figures before saving a PDF.</p><button class="subtle" type="button" data-action="nav" data-id="expenses">${icon('wallet')} Expense reports in Expenses</button></header>
   <form class="card" id="summary-form">
     <div class="report-controls">
       <div class="report-format" role="radiogroup" aria-label="Report type">
@@ -679,7 +679,11 @@ function settingsView() {
     ${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('import','Import from Python')+btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
     </div>`;
 }
-function render() {
+function openExpenseForVendor(startVendorId) {
+  if(state.locked)return;
+  state.view='expenses';state.fieldErrors={};render({startVendorId});
+}
+function render({startVendorId=null}={}) {
   hidePopup();
   if(root.querySelector('.shell')?.dataset.view!==state.view)window.scrollTo(0,0);
   if(state.view==='invoices'&&period!=='all'&&!invoicePeriods(state.invoices).has(period))period='all';
@@ -688,10 +692,10 @@ function render() {
   if(state.view==='payments')showTds();
   if(state.view==='settings')refreshCloudInfo();
   if(state.view==='report')bindReport();
-  if(state.view==='expenses')bindExpenses(q('#expenses'),{invoke,icon,today,confirm,state,notify,fontBytes,asBase64}).catch(err=>notify(err.message??err,true));
+  if(state.view==='expenses')bindExpenses(q('#expenses'),{invoke,icon,today,confirm,state,notify,fontBytes,asBase64,startVendorId}).catch(err=>notify(err.message??err,true));
   if(state.view==='finance')bindFinance(q('#finance-dashboard'),{invoke,today,icon});
   if(state.view==='sales')bindSales(q('#sales'),{invoke,today,notify,state,icon});
-  if(state.view==='vendors')bindVendors(q('#vendors-page'),{invoke,icon,state,confirm}).catch(err=>notify(err.message??err,true));
+  if(state.view==='vendors')bindVendors(q('#vendors-page'),{invoke,icon,state,confirm,openExpense:openExpenseForVendor}).catch(err=>notify(err.message??err,true));
   paintDisplayControls();
   paintColorControls();
   if(state.view==='draft') preview();
@@ -1474,7 +1478,7 @@ function helpView() {
   return heading('Help & about','Tools to keep Invoicer In ready for your business.','','Invoicer In')+
     `<div class="panel-list">${section('Invoicer In',`<p>Version <strong>${e(state.info.version??'')}</strong></p><p>Built by <strong>Kelly Label Studio</strong> with an invoicing workflow developed for SSKT Logistics.</p><p class="muted">We share this open-source Windows app to help Indian small businesses create, reuse and manage GST invoices. The source uses the MIT licence.</p>`,btn('project-page','Source code','','data-id="source"')+btn('project-page','Updates & release notes','','data-id="updates"'))}
     ${section('Start menu',`<p>Refresh the app shortcut for this Windows account and open its folder. You can right-click the shortcut and choose <strong>Pin to Start</strong>.</p><p class="muted">Windows manages the pinned area and search results.</p>`,btn('repair-shortcut','Refresh Start menu shortcut'))}
-    ${section('Workspace backup',`<p>Last successful backup</p><strong>${e(last)}</strong><p class="muted">Local backups include invoices, PDFs, customers, services, payment records, vendors, expenses and attached receipt files. Restore checks the file and saves a safety copy of your current workspace.</p>${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
+    ${section('Workspace backup',`<p>Last successful backup</p><strong>${e(last)}</strong><p class="muted">Local backups include invoices, PDFs, customers, services, payment records, vendors, expenses and attached receipt files. Beta 18 also saves a separate local pre-upgrade copy when opening a known older database. Never reopen the upgraded database in either Beta 17 build. Restore checks the file and saves a safety copy of your current workspace.</p>${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
     ${section('Keyboard shortcuts',`<div class="shortcut-list"><p><kbd>Ctrl</kbd> + <kbd>N</kbd> New invoice</p><p><kbd>Ctrl</kbd> + <kbd>S</kbd> Save the current form</p><p><kbd>Ctrl</kbd> + <kbd>K</kbd> Focus search</p><p><kbd>Ctrl</kbd> + <kbd>Enter</kbd> Review and issue an invoice</p></div>`)}</div>`;
 }
 function validateDraftFields() {
