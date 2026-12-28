@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod desktop;
+mod books;
 mod display;
 mod drive;
 mod expenses;
@@ -263,7 +264,7 @@ async fn report_data(data: Data<'_>, from: String, to: String) -> Result<Value> 
 }
 
 #[tauri::command]
-async fn export_report(app: AppHandle, from: String, to: String, customer: Option<String>, pdf: String) -> Result<bool> {
+async fn export_report(app: AppHandle, from: String, to: String, customer: Option<String>, expenses: Option<bool>, pdf: String) -> Result<bool> {
     tauri::async_runtime::spawn_blocking(move || {
         report::check_range(&from, &to)?;
         if pdf.len() > 45_000_000 {
@@ -279,6 +280,7 @@ async fn export_report(app: AppHandle, from: String, to: String, customer: Optio
                     .filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
                 format!("statement-{}", safe.chars().take(64).collect::<String>())
             }
+            None if expenses == Some(true) => "expense-report".to_owned(),
             None => "invoice-summary".to_owned(),
         };
         let Some(path) = app.dialog().file().add_filter("PDF", &["pdf"])
@@ -470,13 +472,57 @@ fn delete_service(data: Data<'_>, id: String) -> Result<()> {
 }
 
 #[tauri::command]
-fn list_expenses(data: Data<'_>) -> Result<Vec<expenses::Expense>> {
-    expenses::list(&*data.lock()?)
+fn cash_flow(data: Data<'_>, from: String, to: String) -> Result<Vec<Value>> {
+    books::cash_flow(&*data.lock()?, &from, &to)
 }
 
 #[tauri::command]
-fn save_expense(data: Data<'_>, value: expenses::Expense) -> Result<expenses::Expense> {
-    expenses::save(&*data.lock()?, value)
+fn list_vendors(data: Data<'_>) -> Result<Vec<books::Vendor>> {
+    books::vendors(&*data.lock()?)
+}
+
+#[tauri::command]
+fn save_vendor(data: Data<'_>, value: books::Vendor) -> Result<books::Vendor> {
+    books::save_vendor(&*data.lock()?,value)
+}
+
+#[tauri::command]
+fn list_expenses(data: Data<'_>) -> Result<Vec<Value>> {
+    books::register(&*data.lock()?)
+}
+
+#[tauri::command]
+fn save_expense(data: Data<'_>, value: expenses::Expense, related: books::Related) -> Result<Value> {
+    books::save(&mut *data.lock()?, value, related)
+}
+
+#[tauri::command]
+fn expense_photo(data: Data<'_>, expense: String, id: String) -> Result<String> {
+    let (ext, bytes) = books::file(&*data.lock()?, &expense, &id)?;
+    let mime = match ext {
+        "jpg" => "jpeg",
+        "png" => "png",
+        _ => return Err("Save a copy to read this PDF.".into()),
+    };
+    Ok(format!("data:image/{mime};base64,{}",STANDARD.encode(bytes)))
+}
+
+#[tauri::command]
+async fn export_expense_file(app: AppHandle, data: Data<'_>, expense: String, id: String) -> Result<bool> {
+    let data = Arc::clone(data.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let (ext, bytes) = books::file(&*data.lock()?, &expense, &id)?;
+        let key = uuid::Uuid::parse_str(&id).map_err(|_|"Invalid receipt.")?;
+        let Some(path) = app.dialog().file().add_filter("Receipt", &[ext])
+            .set_file_name(format!("receipt-{}.{ext}",&key.to_string()[..8]))
+            .blocking_save_file() else { return Ok(false); };
+        let path = path.into_path().map_err(|e|e.to_string())?;
+        if !path.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case(ext)) {
+            return Err(format!("Choose a file ending in .{ext}."));
+        }
+        fs::write(path,bytes).map_err(|e|e.to_string())?;
+        Ok(true)
+    }).await.map_err(|e|e.to_string())?
 }
 
 #[tauri::command]
@@ -648,6 +694,11 @@ fn main() {
             list_services,
             save_service,
             delete_service,
+            cash_flow,
+            list_vendors,
+            save_vendor,
+            expense_photo,
+            export_expense_file,
             list_expenses,
             save_expense,
             delete_expense,

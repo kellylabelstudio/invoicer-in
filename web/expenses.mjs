@@ -2,9 +2,9 @@ import {escapeHtml as e, displayDate} from './document.mjs';
 import {shortDay} from './register.mjs';
 import {harbour} from './harbour.mjs';
 
-const categories = ['Fuel', 'Tolls & parking', 'Freight & transport', 'Loading & unloading',
-  'Vehicle maintenance', 'Driver allowance', 'Office expenses', 'Other'];
-const methods = ['Cash', 'UPI', 'Bank transfer', 'Card', 'Cheque', 'Other'];
+import {categories,methods} from './vendors.mjs';
+import {bindReceipts} from './receipts.mjs';
+
 
 // Convert typed rupees once, using decimal digits throughout. Accept both
 // Indian and western digit grouping without silently dropping stray commas.
@@ -53,7 +53,10 @@ export function expensesView(icon, waves) {
     <section class="card register-card">
       <div class="regtop">
         <div class="regname"><h2>Expense register</h2><span id="expense-feedback" role="status"></span></div>
-        <button id="add-expense" class="primary" type="button" disabled>${icon('plus')}Record expense</button>
+        <div class="actions">
+          <button type="button" id="expense-report" disabled title="Use dates and category. Text search does not apply to the PDF.">${icon('report')}Expense report</button>
+          <button id="add-expense" class="primary" type="button" disabled>${icon('plus')}Record expense</button>
+        </div>
       </div>
       <div class="expense-filters">
         <label class="field"><span>Search expenses</span><span class="search">${icon('search')}<input type="search" name="expenseSearch" placeholder="Payee, method, reference…" aria-label="Search expenses"></span></label>
@@ -79,6 +82,7 @@ function expenseRows(rows, hasRecords, icon) {
     <tbody>${rows.map(row => `<tr>
       <td>${e(shortDay(row.day))}</td>
       <td><strong title="${e(row.payee)}">${e(row.payee)}</strong>
+        ${row.attachments?.length?`<span class="bill-count">${icon('clip')}${row.attachments.length} file${row.attachments.length===1?'':'s'}</span>`:''}
         ${row.notes ? `<small title="${e(row.notes)}">${e(row.notes)}</small>` : ''}</td>
       <td><span class="expense-tag" title="${e(row.category)}">${e(row.category)}</span></td>
       <td>${e(row.method)}${row.reference ? `<small title="${e(row.reference)}">${e(row.reference)}</small>` : ''}</td>
@@ -88,13 +92,19 @@ function expenseRows(rows, hasRecords, icon) {
   </table></div>`;
 }
 
-function expenseForm(row, records, today, icon) {
+function expenseForm(row, records, today, icon, vendors) {
   const editing = Boolean(row);
   return `<form autocomplete="off">
     <h2 id="expense-title">${editing ? 'Edit expense' : 'Record expense'}</h2>
     <p>Log a payment already made. This won’t send money or change customer balances.</p>
     <div class="grid">
-      <label class="field full"><span>Paid to</span>
+      <label class="field"><span>Saved vendor</span>
+        <select id="expense-vendor"><option value="">One-off payee</option>
+          ${vendors.filter(v=>!v.archived||v.id===row?.vendorId).map(v=>
+            `<option value="${e(v.id)}">${e(v.name)}${v.archived?' (archived)':''}</option>`).join('')}
+        </select>
+      </label>
+      <label class="field"><span>Paid to</span>
         <input name="payee" list="expense-payees" required maxlength="120" placeholder="Supplier, driver or business" value="${e(row?.payee)}">
         <datalist id="expense-payees">${unique(records.map(r => r.payee)).map(option).join('')}</datalist>
       </label>
@@ -108,11 +118,18 @@ function expenseForm(row, records, today, icon) {
       </label>
       <label class="field"><span>Payment method</span>
         <select name="method" required><option value="">Choose method</option>${methods.map(option).join('')}</select></label>
-      <label class="field full"><span>Reference (optional)</span>
+      <label class="field"><span>Reference (optional)</span>
         <input name="reference" maxlength="120" placeholder="Bill no., UTR or receipt no." value="${e(row?.reference)}"></label>
-      <label class="field full"><span>Notes (optional)</span>
+      <label class="field"><span>Notes (optional)</span>
         <textarea name="notes" maxlength="500" rows="2" placeholder="Trip, vehicle or reason for payment">${e(row?.notes)}</textarea></label>
     </div>
+    <section class="bills">
+      <div><strong>Receipts &amp; bills</strong><button type="button" id="choose-files">${icon('clip')}Attach files</button></div>
+      <input type="file" multiple hidden accept=".pdf,.jpeg,.jpg,.png">
+      <small>PDF, JPEG or PNG · Up to 5 files, 5 MB each, 10 MB total</small>
+      <div id="bill-list"></div>
+      <div role="status"></div>
+    </section>
     <div class="notice error" role="alert"></div>
     <div class="modal-actions">
       ${editing ? '<button type="button" class="subtle" id="remove-expense">Remove</button>' : ''}
@@ -122,7 +139,7 @@ function expenseForm(row, records, today, icon) {
   </form>`;
 }
 
-export async function bindExpenses(page, {invoke, icon, today, confirm, state}) {
+export async function bindExpenses(page, {invoke, icon, today, confirm, state, asBase64, openReport, startExpense}) {
   const find = selector => page.querySelector(selector);
   const dialog = find('#expense-editor');
   const add = find('#add-expense');
@@ -135,9 +152,10 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state}) 
   const clear = find('#expense-clear');
   const feedback = find('#expense-feedback');
   let feedbackTimer;
-  let records;
+  const report = find('#expense-report');
+  let records, vendors;
   try {
-    records = await invoke('list_expenses');
+    [records, vendors] = await Promise.all([invoke('list_expenses'),invoke('list_vendors')]);
   } catch (error) {
     count.textContent = 'Expenses unavailable';
     table.textContent = 'Reopen Expenses to retry. ' + (error.message ?? error);
@@ -160,12 +178,14 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state}) 
       if (!from.validity.valid || !to.validity.valid) throw Error('Enter valid dates or clear the date fields.');
       const result = expenseRegister(records, filters);
       const n = result.rows.length;
+      report.disabled = !records.length;
       total.textContent = result.total;
       count.textContent = `${n} expense${n === 1 ? '' : 's'} · ${active ? 'Matching filters' : 'All dates'}`;
       table.innerHTML = expenseRows(result.rows, records.length > 0, icon);
       return result.rows;
     } catch (error) {
       total.textContent = '—';
+      report.disabled = true;
       count.textContent = 'Check filters';
       table.textContent = error.message;
       return [];
@@ -177,12 +197,32 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state}) 
     paint();
   }
 
-  function editor(row) {
+  function editor(row, vendorId) {
     const id = row?.id ?? crypto.randomUUID();
-    dialog.innerHTML = expenseForm(row, records, today(), icon);
+    dialog.innerHTML = expenseForm(row, records, today(), icon, vendors);
     const form = dialog.querySelector('form');
     form.elements.method.value = row?.method ?? '';
     const errorBox = form.querySelector('[role=alert]');
+    const vendor = find('#expense-vendor');
+    vendor.value = row?.vendorId ?? vendorId ?? '';
+    const fields = form.elements;
+    function chooseVendor() {
+      const selected = vendors.find(v=>v.id===vendor.value);
+      fields.payee.readOnly = Boolean(selected);
+      if (selected) {
+        fields.payee.value = row?.vendorId===selected.id ? row.payee : selected.name;
+        if (!row) {
+          fields.category.value = selected.category;
+          fields.method.value = selected.method;
+        }
+      } else {
+        fields.payee.value = row?.payee ?? '';
+        if(!row) fields.method.value = fields.category.value = '';
+      }
+    }
+    vendor.onchange = chooseVendor;
+    chooseVendor();
+    const attachments = bindReceipts(form,row,{invoke,state,asBase64,errorBox});
     const cancel = find('#cancel-expense');
     const remove = find('#remove-expense');
     cancel.onclick = () => { if (!state.locked) dialog.close(); };
@@ -198,9 +238,9 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state}) 
       if (state.locked) return;
       errorBox.textContent = '';
       if (removing && !await confirm('Remove expense?',
-          `Remove ${money(row.paise)} paid to ${row.payee} on ${shortDay(row.day)} from this register? This won’t reverse the payment.`,
+          `Remove ${money(row.paise)} paid to ${row.payee} on ${shortDay(row.day)} from this register?${row.attachments?.length?' This also removes its receipt files.':''} This won’t reverse the payment.`,
           'Remove expense')) return;
-      state.locked = true;
+      state.locked = form.inert = true;
       try {
         if (removing) {
           await invoke('delete_expense', {id, revision: row.revision});
@@ -209,7 +249,8 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state}) 
           const fields = Object.fromEntries(new FormData(form));
           const {amount, ...details} = fields;
           const value = {...details, id, revision: row?.revision ?? 0, paise: expensePaise(amount)};
-          const saved = await invoke('save_expense', {value});
+          const related = {vendorId:vendor.value||null, ...await attachments()};
+          const saved = await invoke('save_expense', {value,related});
           if (row) records[records.indexOf(row)] = saved;
           else records.unshift(saved);
           records.sort((a,b) => b.day.localeCompare(a.day));
@@ -228,13 +269,13 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state}) 
         errorBox.textContent = error.message ?? error;
         errorBox.scrollIntoView({block:'nearest'});
       } finally {
-        state.locked = false;
+        state.locked = form.inert = false;
       }
     }
     form.onsubmit = event => { event.preventDefault(); write(false); };
     if (remove) remove.onclick = () => write(true);
     dialog.showModal();
-    form.elements.payee.focus();
+    (vendor.value ? fields.amount : fields.payee).focus();
   }
 
   add.disabled = false;
@@ -243,8 +284,13 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state}) 
     const button = event.target.closest('button[data-expense]');
     if (button) editor(records.find(row => row.id === button.dataset.expense));
   };
+  report.onclick = () => {
+    const first = records.reduce((day,r)=>day<r.day?day:r.day, to.value||today());
+    openReport(from.value||first,to.value||today(),category.value);
+  };
   clear.onclick = resetFilters;
   find('.expense-filters').oninput = paint;
+  if (startExpense) editor(null, startExpense.vendorId);
   updateCategories();
   paint();
 }

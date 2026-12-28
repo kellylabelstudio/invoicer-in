@@ -10,9 +10,9 @@ use uuid::Uuid;
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Expense {
-    id: String,
+    pub id: String,
     day: String,
-    payee: String,
+    pub payee: String,
     category: String,
     paise: i64,
     method: String,
@@ -22,6 +22,10 @@ pub struct Expense {
 }
 
 const STALE: &str = "This expense has changed or was removed. Reopen Expenses and check the record.";
+
+pub fn valid_method(method: &str) -> bool {
+    matches!(method, "Cash" | "UPI" | "Bank transfer" | "Card" | "Cheque" | "Other")
+}
 
 impl Expense {
     fn validate(&self) -> Result<()> {
@@ -35,7 +39,7 @@ impl Expense {
         if !(1..=100_000_000_000_000).contains(&self.paise) {
             return Err("Enter a positive expense amount within the supported range.".into());
         }
-        if !matches!(self.method.as_str(), "Cash" | "UPI" | "Bank transfer" | "Card" | "Cheque" | "Other") {
+        if !valid_method(&self.method) {
             return Err("Choose how the expense was paid.".into());
         }
         for (label, text, limit, required) in [

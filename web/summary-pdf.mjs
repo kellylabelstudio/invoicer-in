@@ -1,6 +1,7 @@
 import {validLogo} from './document.mjs';
 import {shortDay} from './register.mjs';
 import {rupees} from './summary.mjs';
+import {inr} from './finance.mjs';
 
 const W=595.28,H=841.89,L=32,R=W-L,A=R-L,limit=H-60;
 const ink='#112C39',mid='#486371',teal='#006D67',navy='#103946',mint='#E3F4F0',
@@ -33,7 +34,8 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
   const company=clean(seller.name)||'Business profile';
   const range=date(r.from)+' – '+date(r.to);
   const s=r.sums;
-  const title=r.customer?'Customer statement':'Invoice summary';
+  const spending=r.kind==='expenses';
+  const title=spending?'Expense report':r.customer?'Customer statement':'Invoice summary';
   pdf.setTitle((sample?'Sample • ':'')+[title,r.customer?.name,company,range].filter(Boolean).join(' | '));
   pdf.setProducer('Invoicer In');
   pdf.setAuthor(company);
@@ -82,7 +84,7 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
       page.drawImage(image,{x:L+(w-box.width)/2,y:H-23-(h+box.height)/2,...box});
     }
     put(company,x,first?25:23,first?16:12,ink,true,'left',R-x-190);
-    put(seller.gstin?'GSTIN  '+seller.gstin:'Invoice register',x,first?48:41,8.4,mid,false,'left',R-x-190);
+    put(seller.gstin?'GSTIN  '+seller.gstin:spending?'Expense register':'Invoice register',x,first?48:41,8.4,mid,false,'left',R-x-190);
     put(sample?'SAMPLE   /   ILLUSTRATIVE DATA':'INVOICER IN   /   REPORTS',R,first?28:23,8.8,teal,true,'right');
     put(range,R,first?46:40,10,ink,false,'right');
     y=68;
@@ -120,65 +122,94 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
   begin(true);
   put(title,L,y,23,ink,true);
   put('All amounts in INR',R,y+10,9,mid,false,'right');y+=33;
-  if(r.customer){
-    put(r.customer.name,L,y,14,teal,true);y+=20;
-    const identity=join([r.customer.gstin&&'GSTIN  '+r.customer.gstin,r.customer.address]);
-    if(identity)for(const part of wrap(identity,A,8.6)){put(part,L,y,8.6,mid);y+=12;}
-    y+=9;
-  }else{
-    put(join([label(r.bills.length,'invoice'),label(r.customers.length,'customer'),
-      label(r.payments.length,'receipt'),label(r.open,'open invoice')]),L,y,9.5,mid);
+  if(spending) {
+    put(join([r.category||'All categories','Based on date paid']),L,y,9.5,mid);y+=19;
+    rect(L,y,A,62,navy);
+    const stats=[['TOTAL PAID OUT',inr(r.total)],['EXPENSES',String(r.rows.length)],['CATEGORIES',String(r.categories.length)]];
+    stats.forEach(([name,value],i)=>{
+      const x=L+12+[0,.5,.75][i]*A;
+      put(name,x,y+13,8.4,'#ACDDD6',true);
+      put(value,x,y+27,15,white,false,'left',A*(i ? .25 : .5)-24);
+    });
+    y+=73;
+    const amount=n=>inr(n).slice(1);
+    const breakdown=(name,groups,key)=>table(name,label(r.rows.length,'expense'),[
+      [key,290],['Count',70,true],['Amount paid',145,true]
+    ],[
+      ...groups.map(g=>({cells:[g.name,String(g.count),amount(g.total)]})),
+      {total:true,cells:['Total',String(r.rows.length),amount(r.total)]}
+    ]);
+    breakdown('Spending by category',r.categories,'Category');
+    breakdown('Payment methods',r.methods,'Method');
+    if(detailed)table('Expense register','In order of payment date',[
+      ['Paid on',68],['Paid to',113],['Category',94],['Method',75],['Reference',83],['Paid out',98,true]
+    ],[
+      ...r.rows.map(v=>({cells:[date(v.day),v.payee,v.category,v.method,v.reference||'—',amount(v.paise)],note:v.notes})),
+      {total:true,cells:['Total','','','','',amount(r.total)]}
+    ]);
+  } else drawSales();
+
+  function drawSales() {
+    if(r.customer){
+      put(r.customer.name,L,y,14,teal,true);y+=20;
+      const identity=join([r.customer.gstin&&'GSTIN  '+r.customer.gstin,r.customer.address]);
+      if(identity)for(const part of wrap(identity,A,8.6)){put(part,L,y,8.6,mid);y+=12;}
+      y+=9;
+    }else{
+      put(join([label(r.bills.length,'invoice'),label(r.customers.length,'customer'),
+        label(r.payments.length,'receipt'),label(r.open,'open invoice')]),L,y,9.5,mid);
+      y+=24;
+    }
+    rect(L,y,A,62,navy);
+    metric('TOTAL TAXABLE AMOUNT',s.taxable,L+12,A*.345);
+    metric('GST',s.gst,L+12+A*.345,A*.305);
+    metric('TOTAL INVOICED',s.total,L+12+A*.65,A*.35);
+    y+=62;
+    const components=[['CGST',s.cgst],['SGST',s.sgst],['IGST',s.igst],['UTGST',s.utgst]];
+    if(s.cess)components.push(['Cess',s.cess]);
+    rect(L,y,A,39,mint);
+    components.forEach(([label,v],i)=>{
+      const w=A/components.length,x=L+12+i*w;
+      put(label,x,y+6,7.6,teal,true);
+      put(rupees(v),x,y+17,10,ink,false,'left',w-18);
+    });
+    y+=55;
+    const half=(A-18)/2;
+    ledger(L,y,half,'Invoices in this period',[
+      ['Paid by end date',rupees(s.paid)],
+      ['Balance at end date',rupees(s.balance),true],
+      ['Of which overdue',rupees(r.overdue)]
+    ]);
+    ledger(L+half+18,y,half,'Receipts in this period',[
+      ['On period invoices',rupees(r.received-r.other)],
+      ['On other invoices',rupees(r.other)],
+      ['Total received',rupees(r.received),true]
+    ]);
+    y+=122;
+    rect(L,y,A,26,pale);
+    put('TDS on period receipts',L+8,y+7,9,teal,true);
+    put('For reference only. Balances use money received.',L+143,y+7,8.2,mid);
+    put(money(r.tds),R-8,y+6,10,ink,false,'right',116);
+    y+=36;
+    put('Invoices use issue dates. Receipts use payment dates and can include payments on earlier invoices.',L,y,8.5,mid);
     y+=24;
-  }
-  rect(L,y,A,62,navy);
-  metric('TOTAL TAXABLE AMOUNT',s.taxable,L+12,A*.345);
-  metric('GST',s.gst,L+12+A*.345,A*.305);
-  metric('TOTAL INVOICED',s.total,L+12+A*.65,A*.35);
-  y+=62;
-  const components=[['CGST',s.cgst],['SGST',s.sgst],['IGST',s.igst],['UTGST',s.utgst]];
-  if(s.cess)components.push(['Cess',s.cess]);
-  rect(L,y,A,39,mint);
-  components.forEach(([label,v],i)=>{
-    const w=A/components.length,x=L+12+i*w;
-    put(label,x,y+6,7.6,teal,true);
-    put(rupees(v),x,y+17,10,ink,false,'left',w-18);
-  });
-  y+=55;
-  const half=(A-18)/2;
-  ledger(L,y,half,'Invoices in this period',[
-    ['Paid by end date',rupees(s.paid)],
-    ['Balance at end date',rupees(s.balance),true],
-    ['Of which overdue',rupees(r.overdue)]
-  ]);
-  ledger(L+half+18,y,half,'Receipts in this period',[
-    ['On period invoices',rupees(r.received-r.other)],
-    ['On other invoices',rupees(r.other)],
-    ['Total received',rupees(r.received),true]
-  ]);
-  y+=122;
-  rect(L,y,A,26,pale);
-  put('TDS on period receipts',L+8,y+7,9,teal,true);
-  put('For reference only. Balances use money received.',L+143,y+7,8.2,mid);
-  put(money(r.tds),R-8,y+6,10,ink,false,'right',116);
-  y+=36;
-  put('Invoices use issue dates. Receipts use payment dates and can include payments on earlier invoices.',L,y,8.5,mid);
-  y+=24;
-  if(r.customer){
-    const activity=r.activity.map(({date:day,bill:b,payment:p})=>b?
-      {cells:[date(day),b.number,'Invoice',join([b.data.order,b.data.container])||'—',rupees(b.total),'',''],
-       note:join([b.data.dueDate&&'Due '+date(b.data.dueDate),taxName[b.data.regime],
-         'Taxable '+rupees(b.sums.taxable),'GST '+rupees(b.sums.gst),b.sums.cess&&'Cess '+rupees(b.sums.cess),
-         'Balance '+rupees(b.sums.balance),b.data.reverseCharge&&'Reverse charge'])}:
-      {cells:[date(day),p.number,'Receipt',join([p.method,p.reference])||'—','',rupees(p.paise),tdsValue(p)],
-       note:join(['Invoice date '+date(p.invoiceDate),tdsRate(p)])});
-    table('Account activity',join([label(r.bills.length,'invoice'),label(r.payments.length,'receipt')]),[
-      ['Date',75],['Invoice',95],['Activity',52],['Order or reference',105],['Invoiced',78,true],['Received',78,true],['TDS',67,true]
-    ],[...activity,{total:true,cells:['Total','','','',rupees(s.total),rupees(r.received),rupees(r.tds)]}]);
-    if(detailed&&r.lines){drawTaxes(r,table);drawItems(r,table);}
-  }else{
-    drawRegister(r,table);
-    drawPayments(r,table);
-    if(detailed)drawDetails(r,table);
+    if(r.customer){
+      const activity=r.activity.map(({date:day,bill:b,payment:p})=>b?
+        {cells:[date(day),b.number,'Invoice',join([b.data.order,b.data.container])||'—',rupees(b.total),'',''],
+         note:join([b.data.dueDate&&'Due '+date(b.data.dueDate),taxName[b.data.regime],
+           'Taxable '+rupees(b.sums.taxable),'GST '+rupees(b.sums.gst),b.sums.cess&&'Cess '+rupees(b.sums.cess),
+           'Balance '+rupees(b.sums.balance),b.data.reverseCharge&&'Reverse charge'])}:
+        {cells:[date(day),p.number,'Receipt',join([p.method,p.reference])||'—','',rupees(p.paise),tdsValue(p)],
+         note:join(['Invoice date '+date(p.invoiceDate),tdsRate(p)])});
+      table('Account activity',join([label(r.bills.length,'invoice'),label(r.payments.length,'receipt')]),[
+        ['Date',75],['Invoice',95],['Activity',52],['Order or reference',105],['Invoiced',78,true],['Received',78,true],['TDS',67,true]
+      ],[...activity,{total:true,cells:['Total','','','',rupees(s.total),rupees(r.received),rupees(r.tds)]}]);
+      if(detailed&&r.lines){drawTaxes(r,table);drawItems(r,table);}
+    }else{
+      drawRegister(r,table);
+      drawPayments(r,table);
+      if(detailed)drawDetails(r,table);
+    }
   }
 
   // Table columns use relative widths. Numeric columns stay on one line.
@@ -234,7 +265,7 @@ export async function summaryPdf({report:r,seller={},detailed=true,generated,sam
       }
       rect(L,y,A,6,fill);y+=6;rect(L,y,A,.5,line);y+=1;
     }
-    y+=21;
+    y+=spending?10:21;
   }
 
   const pages=pdf.getPages();

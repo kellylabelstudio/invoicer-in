@@ -2,6 +2,8 @@ import {ratePoints,withholding,defaultRate,paymentPayload,editReceiptTds,tdsPatc
 import {route,windowControls,connectTitlebar,paintWindowButton} from './window.mjs';
 import {harbour} from './harbour.mjs';
 import {expensesView, bindExpenses} from './expenses.mjs';
+import {vendorsView, bindVendors} from './vendors.mjs';
+import {dashboardView, bindDashboard, expenseSummary, inr} from './finance.mjs';
 import {checkPeriod,customerStatement,statementCustomers,presetDates,rupees,summarize} from './summary.mjs';
 import {summaryPdf} from './summary-pdf.mjs';
 import { inPeriod, invoicePeriods, registerRows, shortDay, statusLabel, numberProblem } from './register.mjs';
@@ -96,10 +98,12 @@ function loadLayout(template) {
   render();
 }
 function heading(title,subtitle,actions='',eyebrow='Workspace') {
-  return `<header class="pagehead"><div><span class="eyebrow">${eyebrow}</span><h1>${title}</h1><p>${subtitle}</p></div><div class="actions">${actions}</div></header>`;
+  const header=title===panelTitle() && !['draft','payments'].includes(state.view)?'':
+    `<span class="eyebrow">${eyebrow}</span><h1>${title}</h1>`;
+  return `<header class="pagehead"><div>${header}<p>${subtitle}</p></div><div class="actions">${actions}</div></header>`;
 }
 function panelTitle() {
-  return {invoices:'Invoices',expenses:'Expenses',draft:'Invoice editor',customers:'Customers',contact:'Customer details',layout:'Layout editor',settings:'Settings',services:'Services',service:'Service details',payments:'Payments',report:'Report',help:'Help & about'}[state.view];
+  return {dashboard:'Dashboard',vendors:'Vendors',invoices:'Invoices',expenses:'Expenses',draft:'Invoice editor',customers:'Customers',contact:'Customer details',layout:'Layout editor',settings:'Settings',services:'Services',service:'Service details',payments:'Payments',report:'Report',help:'Help & about'}[state.view];
 }
 function appearanceControls(compact=false) {
   return `<div class="theme-switch ${compact?'compact':''}" role="group" aria-label="Appearance">${appearanceModes.map(([mode,label,glyph])=>
@@ -127,13 +131,13 @@ const act=(cmd,txt,glyph='',cls='',attrs='')=>'<button type="button" class="'+cl
 const labeled=(name,txt,sym,extra='')=>'<button type="button" data-action="'+name+'" aria-label="'+e(txt)+'" title="'+e(txt)+'" '+extra+'>'+icon(sym)+'</button>';
 function frame(content){
  const book=currentBook(), connected=state.drive.connected;
- const nav=[['invoices','Invoices','invoice'],['expenses','Expenses','wallet'],['customers','Customers','people'],['services','Services','box'],['report','Report','report'],['layout','Layout editor','layout'],['settings','Settings','settings'],['help','Help & about','help']];
+ const nav=[['dashboard','Dashboard','dashboard'],['invoices','Invoices','invoice'],['expenses','Expenses','wallet'],['vendors','Vendors','vendor'],['customers','Customers','people'],['services','Services','box'],['report','Report','report'],['layout','Layout editor','layout'],['settings','Settings','settings'],['help','Help & about','help']];
  const navItem=([id,label,sym])=>{
     const current=state.view===id||id==='invoices'&&['draft','payments'].includes(state.view)||id==='customers'&&state.view==='contact'||id==='services'&&state.view==='service';
     return '<button type="button" data-action="nav" data-id="'+id+'" title="'+label+'" aria-label="'+label+'" '+(current?'aria-current="page"':'')+'>'+icon(sym)+'<span class="label">'+label+'</span></button>';
  };
  const main=state.view==='invoices';
- const upper= main?'<h1 data-tauri-drag-region>Invoices</h1>':('<button class="backlink" data-action="nav" data-id="invoices">Invoices</button>'+icon('chevron')+'<strong>'+panelTitle()+'</strong>');
+ const upper= nav.some(([id])=>state.view===id)?'<h1 data-tauri-drag-region>'+panelTitle()+'</h1>':('<button class="backlink" data-action="nav" data-id="invoices">Invoices</button>'+icon('chevron')+'<strong>'+panelTitle()+'</strong>');
  const draft=state.draft&&!state.draft.editRecord;
  return '<div class="ambient" aria-hidden="true"></div><div class="shell" data-view="'+state.view+'"><aside class="sidebar"><div class="brand" data-tauri-drag-region><img width="39" height="39" src="./assets/app-icon.png" alt=""><div class="brand-text"><strong>Invoicer In</strong><span>Kelly Label Studio</span></div></div>'+
  btn('new',draft?'Open draft':'Create invoice','primary sidebar-create','aria-label="'+(draft?'Open draft':'Create invoice')+'"',draft?'invoice':'plus')+
@@ -208,22 +212,24 @@ function panel(title,html){
 function reportView(){
   const seller=state.settings.seller??{};
   const [from,to]=presetDates(period,today());
-  return `<header class="report-heading"><h1>Report</h1><p>Choose a period and preview the figures before saving a PDF.</p></header>
+  return `<header class="report-heading"><p>Choose a period and preview the figures before saving a PDF.</p></header>
   <form class="card" id="summary-form">
     <div class="report-controls">
       <div class="report-format" role="radiogroup" aria-label="Report type">
         <h3>Report type</h3>
         <label class="report-pick"><input type="radio" name="kind" value="summary" checked><span><b>Invoice summary</b><small>GST, TDS, payments and balances for all customers</small></span>${icon('report')}</label>
         <label class="report-pick"><input type="radio" name="kind" value="statement"><span><b>Customer statement</b><small>Invoices and payments for one customer</small></span>${icon('people')}</label>
+        <label class="report-pick"><input type="radio" name="kind" value="expenses"><span><b>Expense report</b><small>Paid out by category and payment method</small></span>${icon('wallet')}</label>
       </div>
       <div>
         <h3>Date range</h3>
         <div class="report-shortcuts">${[['month','This month'],['last','Last month'],['fy','FY to date']].map(([v,label])=>
           '<button type="button" class="subtle" data-preset="'+v+'">'+label+'</button>').join('')}</div>
         <div class="report-period">${field('from','From',from,'date','required')+field('to','To',to,'date','required')}</div>
-        <small>Both dates are included. Payments use the date received, even for earlier invoices.</small>
+        <small id="report-date-hint"></small>
       </div>
       <div id="statement-customer" hidden>${select('account','Customer with activity in this period','',[])}</div>
+      <div id="report-category" hidden>${select('spendCategory','Expense category','',[])}</div>
       <label class="report-detail"><input type="checkbox" name="detailed" checked><span>Include details<small id="report-detail-note"></small></span></label>
       <div id="report-message" role="alert"></div>
       <button class="primary" type="submit" disabled>${icon('load')}Save PDF</button>
@@ -238,20 +244,46 @@ function reportView(){
     </aside>
   </form>`;
 }
-function bindReport(){
+function bindReport(expensePeriod){
   const now=today(),seller=state.settings.seller??{};
   const form=q('#summary-form'),fields=form.elements,preview=q('#report-preview'),message=q('#report-message');
   const save=q('[type=submit]',form),picker=fields.account;
+  const category=fields.spendCategory;
+  if(expensePeriod){
+    fields.kind.value='expenses';
+    fields.from.value=expensePeriod.from;fields.to.value=expensePeriod.to;
+    if(expensePeriod.category)category.add(new Option(expensePeriod.category,expensePeriod.category));
+  }
   let report=null,version=0,timer,raw=null;
   function update(){
     report=null;save.disabled=true;
-    const single=fields.kind.value==='statement';
+    const single=fields.kind.value==='statement', spending=fields.kind.value==='expenses';
+    q('#report-category').hidden=!spending;
+    q('#report-date-hint').textContent=spending?'Both dates are included. Uses the date paid and the selected category. Text search is excluded.':
+      'Both dates are included. Payments use the date received, even for earlier invoices.';
     q('#statement-customer').hidden=!single;
-    q('#report-detail-note').textContent=single?'Add line items and GST by invoice to the transaction list.':
+    q('#report-detail-note').textContent=spending?'Add payees, dates, references and notes. Receipt files stay out of the PDF.':single?'Add line items and GST by invoice to the transaction list.':
       'Add customer totals, GST by HSN / SAC, line items and shipment details.';
     if(!raw)return;
     message.textContent='';
     const start=fields.from.value,end=fields.to.value;
+    if(spending){
+      try{
+        const result=expenseSummary(raw,start,end,category.value);
+        if(!result.rows.length){
+          preview.textContent='No expenses for these dates and category. Try a different selection.';return;
+        }
+        const lines=groups=>groups.map(g=>`<div class="report-line"><span>${e(g.name)} · ${g.count}</span><b>${inr(g.total)}</b></div>`).join('');
+        preview.innerHTML=`<div class="sheet-title">Expense report</div>
+          <div class="sheet-dates">${e(shortDay(start))} – ${e(shortDay(end))}</div>
+          <div class="sheet-figure"><small>Total paid out</small><strong>${inr(result.total)}</strong>
+          <small>${result.rows.length} expense${result.rows.length===1?'':'s'}</small></div>
+          <div class="sheet-count">By category</div>${lines(result.categories)}
+          <div class="sheet-count">By payment method</div>${lines(result.methods)}`;
+        report=result;save.disabled=false;
+      }catch(err){preview.replaceChildren();message.textContent=text(err.message??err);}
+      return;
+    }
     if(!raw.invoices.length&&!raw.receipts.length){
       preview.textContent='No saved invoices or payments in these dates. Try a wider range.';return;
     }
@@ -288,10 +320,23 @@ function bindReport(){
     }
     raw=null;picker.disabled=true;message.textContent='';preview.replaceChildren();update();
     try{checkPeriod(start,end);}catch(err){message.textContent=err.message;return;}
-    preview.textContent='Checking invoices and payments…';
+    const spending=fields.kind.value==='expenses';
+    category.disabled=true;
+    preview.textContent=spending?'Checking expenses…':'Checking invoices and payments…';
     timer=setTimeout(async()=>{
       if(!form.isConnected)return;
       try{
+        if(spending){
+          const rows=await invoke('list_expenses');
+          if(version!==current||!form.isConnected)return;
+          const currentCategory=category.value;
+          const names=[...new Set(rows.map(r=>r.category))].sort((a,b)=>a.localeCompare(b,'en-IN'));
+          category.replaceChildren(new Option('All categories',''));
+          for(const name of names)category.add(new Option(name,name));
+          if(names.includes(currentCategory))category.value=currentCategory;
+          category.disabled=false;
+          raw=rows;update();return;
+        }
         const snapshot=await invoke('report_data',{from:start,to:end});
         if(version!==current||!form.isConnected)return;
         const customers=statementCustomers(snapshot,start,end);
@@ -316,12 +361,17 @@ function bindReport(){
     };
   }
   form.oninput=ev=>{if(ev.target.type==='date')review(225);};
-  form.onchange=ev=>{if(['kind','account'].includes(ev.target.name))update();};
+  form.onchange=ev=>{
+    if(ev.target.name==='kind')review();
+    else if(['account','spendCategory'].includes(ev.target.name))update();
+  };
   form.onsubmit=async ev=>{
     ev.preventDefault();
     if(!report||state.locked)return;
     if(report.from!==fields.from.value||report.to!==fields.to.value){review();return;}
-    if((fields.kind.value==='statement')!==!!report.customer||
+    if((fields.kind.value==='expenses')!==(report.kind==='expenses')){review();return;}
+    if((report.kind==='expenses'&&category.value!==report.category)||
+       (fields.kind.value==='statement')!==!!report.customer||
        (report.customer&&report.customer.key!==picker.value)){update();return;}
     state.locked=true;form.inert=true;
     const original=save.innerHTML;
@@ -329,8 +379,8 @@ function bindReport(){
     try{
       const bytes=await summaryPdf({report,seller,detailed:fields.detailed.checked,generated:today(),fontBytes:await fontBytes()});
       const customer=report.customer?[report.customer.name,report.customer.gstin||report.customer.number].filter(Boolean).join('-'):null;
-      if(await invoke('export_report',{from:report.from,to:report.to,customer,pdf:asBase64(bytes)})){
-        notify(report.customer?'Customer statement saved.':'Invoice summary saved.');
+      if(await invoke('export_report',{from:report.from,to:report.to,customer,expenses:report.kind==='expenses',pdf:asBase64(bytes)})){
+        notify(report.kind==='expenses'?'Expense report saved.':report.customer?'Customer statement saved.':'Invoice summary saved.');
       }
     }catch(err){message.textContent=text(err.message??err);}
     finally{
@@ -347,7 +397,7 @@ function filterInvoices(status) {
 }
 async function switchBusiness(id,name){
   if(state.locked||switching)return;
-  if(!['draft','invoices','expenses','customers','services','help'].includes(state.view) &&
+  if(!['draft','invoices','dashboard','vendors','expenses','customers','services','help'].includes(state.view) &&
       !await confirm('Switch business?','Unsaved form changes on this page will be lost. Save them first if needed.','Switch business'))return;
   state.locked=true;
   root.inert=true;
@@ -599,7 +649,7 @@ async function cloudAction(action,id,button){
   if(action==='restore'&&!await confirm('Replace '+currentBook().name+'?',
     'Restore '+button.dataset.filename+' from this Google account? This replaces the active workspace and discards unsaved settings. A local safety copy will be saved first. Automatic uploads and daily backups will pause.','Restore workspace'))return;
   if(action==='backup'&&!await confirm('Back up this workspace?',
-    'Upload saved records, including expenses, and settings for '+currentBook().name+' to '+(state.drive.email||'the connected Google account')+'? The database has no app-level encryption.','Back up now'))return;
+    'Upload saved records, including expenses, vendors and receipt attachments, and settings for '+currentBook().name+' to '+(state.drive.email||'the connected Google account')+'? The database has no app-level encryption.','Back up now'))return;
   state.locked=true;
   const form=q('#settings-form');
   form.inert=true;
@@ -655,7 +705,7 @@ function settingsView() {
       ${connected?`<p class="notice">Uploads are private by default. Choose a PDF QR in Notes or Share on an individual invoice to allow link viewers.</p>
         ${toggle('driveAuto','Automatic invoice uploads · existing and new PDFs',s.driveAuto)}
         ${toggle('driveDaily','Back up this workspace daily',s.driveDaily)}
-        <p class="muted">Save settings to apply both switches. Daily backups include expenses and run when this business is open and online. Copies stay in Drive until you remove them.</p>
+        <p class="muted">Save settings to apply both switches. Daily backups include expenses, vendors and receipt files. They run when this business is open and online. Copies stay in Drive until you remove them.</p>
         <div class="cloud-tools">
           <div><strong>Invoice PDFs</strong><p id="cloud-count" class="muted"></p><p class="muted">Upload saved PDFs by financial year and month. Existing uploads stay in place. Failed, paused and outdated PDFs for this account are retried.</p>
             ${btn('cloud-queue','Back up existing invoices','','','cloud')}</div>
@@ -676,16 +726,25 @@ function settingsView() {
     ${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('import','Import from Python')+btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
     </div>`;
 }
-function render() {
+function openExpense(vendorId=null) {
+  if(!toastNode.classList.contains('error'))toastNode.textContent='';
+  state.view='expenses';state.fieldErrors={};render({startExpense:{vendorId}});
+}
+function openReport(from,to,category='') {
+  state.view='report';state.fieldErrors={};render({expensePeriod:{from,to,category}});
+}
+function render(options={}) {
   hidePopup();
   if(root.querySelector('.shell')?.dataset.view!==state.view)window.scrollTo(0,0);
   if(state.view==='invoices'&&period!=='all'&&!invoicePeriods(state.invoices).has(period))period='all';
-  root.innerHTML = frame({invoices:invoicesView,expenses:()=>expensesView(icon,waves),draft:draftView,customers:customersView,contact:contactView,layout:layoutView,settings:settingsView,services:servicesView,service:serviceView,payments:paymentsView,report:reportView,help:helpView}[state.view]());
+  root.innerHTML = frame({dashboard:()=>dashboardView(icon,today()),vendors:()=>vendorsView(icon),invoices:invoicesView,expenses:()=>expensesView(icon,waves),draft:draftView,customers:customersView,contact:contactView,layout:layoutView,settings:settingsView,services:servicesView,service:serviceView,payments:paymentsView,report:reportView,help:helpView}[state.view]());
   paintWindowButton();
   if(state.view==='payments')showTds();
   if(state.view==='settings')refreshCloudInfo();
-  if(state.view==='report')bindReport();
-  if(state.view==='expenses')bindExpenses(q('#expenses'),{invoke,icon,today,confirm,state}).catch(err=>notify(err.message??err,true));
+  if(state.view==='report')bindReport(options.expensePeriod);
+  if(state.view==='dashboard')bindDashboard(q('#dashboard'),{today,invoke,icon,openExpense,openReport});
+  if(state.view==='vendors')bindVendors(q('#vendors'),{invoke,icon,state,notify,confirm,openExpense}).catch(err=>notify(err.message??err,true));
+  if(state.view==='expenses')bindExpenses(q('#expenses'),{invoke,icon,today,confirm,state,asBase64,openReport,startExpense:options.startExpense}).catch(err=>notify(err.message??err,true));
   paintDisplayControls();
   paintColorControls();
   if(state.view==='draft') preview();
@@ -1300,8 +1359,8 @@ async function start() {
     await desktopWindow?.onCloseRequested?.(async event=>{
       event.preventDefault();
       if(state.locked){notify('Finish the current operation before closing.');return;}
-      if(q('#expense-editor[open]')) {
-        if(modal.open || !await confirm('Close Invoicer In?', 'Unsaved expense changes will be lost.', 'Discard and close'))return;
+      if(q('#expense-editor[open],#vendor-editor[open]')) {
+        if(modal.open || !await confirm('Close Invoicer In?', 'Changes in the open form will be lost.', 'Discard and close'))return;
       }
       try {await persistDraft();await desktopWindow.destroy();}
       catch(error){notify(`Save the draft before closing. ${error.message??error}`,true);}
@@ -1468,7 +1527,8 @@ function helpView() {
   return heading('Help & about','Tools to keep Invoicer In ready for your business.','','Invoicer In')+
     `<div class="panel-list">${section('Invoicer In',`<p>Version <strong>${e(state.info.version??'')}</strong></p><p>Built by <strong>Kelly Label Studio</strong> with an invoicing workflow developed for SSKT Logistics.</p><p class="muted">We share this open-source Windows app to help Indian small businesses create, reuse and manage GST invoices. The source uses the MIT licence.</p>`,btn('project-page','Source code','','data-id="source"')+btn('project-page','Updates & release notes','','data-id="updates"'))}
     ${section('Start menu',`<p>Refresh the app shortcut for this Windows account and open its folder. You can right-click the shortcut and choose <strong>Pin to Start</strong>.</p><p class="muted">Windows manages the pinned area and search results.</p>`,btn('repair-shortcut','Refresh Start menu shortcut'))}
-    ${section('Workspace backup',`<p>Last successful backup</p><strong>${e(last)}</strong><p class="muted">Backups include invoices, PDFs, customers, services, receipts and expenses. Restore checks the file and saves a safety copy of your current workspace.</p>${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
+    ${section('Cash flow &amp; expenses',`<p>Dashboard compares recorded receipts and expenses by payment date. Choose a month to see cash flow and spending by category.</p><p class="muted">Use Vendors to save regular payees. To link a previous payment, open Expenses → Edit and choose the saved vendor. Add bills there or save a copy. Report → Expense report creates a PDF with optional notes and references. Attached files stay out of reports.</p>`)}
+    ${section('Workspace backup',`<p>Last successful backup</p><strong>${e(last)}</strong><p class="muted">Backups include invoices, PDFs, customers, services, receipts, expenses, vendors and receipt files. Restore checks the file and saves a safety copy of your current workspace.</p>${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
     ${section('Keyboard shortcuts',`<div class="shortcut-list"><p><kbd>Ctrl</kbd> + <kbd>N</kbd> New invoice</p><p><kbd>Ctrl</kbd> + <kbd>S</kbd> Save the current form</p><p><kbd>Ctrl</kbd> + <kbd>K</kbd> Focus search</p><p><kbd>Ctrl</kbd> + <kbd>Enter</kbd> Review and issue an invoice</p></div>`)}</div>`;
 }
 function validateDraftFields() {
@@ -1596,7 +1656,7 @@ async function businessAction(action,id,button) {
       state.paymentForm=newPayment(state.invoices.find(r=>r.id===state.paymentInvoice));render();notify('Payment records updated.');
     } finally {state.locked=false;button.disabled=false;}
   } else if(action==='restore') {
-    if(!await confirm('Restore this workspace from a backup?','The selected backup will replace the invoices, contacts, services, receipts and expenses in this profile. A safety copy is saved first. Google Drive uploads are paused after restore.','Choose backup'))return true;
+    if(!await confirm('Restore this workspace from a backup?','The selected backup will replace the invoices, contacts, services, receipts, expenses, vendors and receipt files in this profile. A safety copy is saved first. Google Drive uploads are paused after restore.','Choose backup'))return true;
     state.locked=true;button.disabled=true;
     try {
       await draftWrite;
@@ -1614,7 +1674,7 @@ async function businessAction(action,id,button) {
 }
 
 document.addEventListener('keydown',event=>{
-  if(!(event.ctrlKey||event.metaKey)||event.altKey||modal.open||businessPanel.open||q('#expense-editor[open]')||state.locked)return;
+  if(!(event.ctrlKey||event.metaKey)||event.altKey||modal.open||businessPanel.open||q('#expense-editor[open],#vendor-editor[open]')||state.locked)return;
   const key=event.key.toLowerCase();
   if(key==='s'&&document.activeElement?.matches('[data-accent-control]')) {
     const input=document.activeElement;

@@ -96,3 +96,18 @@ Save-InvoicerScreenshot 'expense-form.png'
 Activate-InvoicerButton 'Cancel'
 $null = Find-InvoicerButton 'Record expense'
 Write-Host 'Expense register and entry form opened and closed without recording a payment.'
+Activate-InvoicerButton 'Dashboard'
+$null = Find-InvoicerButton 'Previous month'
+$null = Find-InvoicerButton 'Expense report'
+Save-InvoicerScreenshot 'dashboard.png'
+Activate-InvoicerButton 'Vendors'
+$vendorButton = Find-InvoicerButton 'Add vendor'
+for ($attempt = 0; $attempt -lt 30 -and -not $vendorButton.Current.IsEnabled; $attempt++) {
+  Start-Sleep -Milliseconds 200
+}
+Activate-InvoicerButton 'Add vendor'
+$null = Find-InvoicerButton 'Save vendor'
+Save-InvoicerScreenshot 'vendor-form.png'
+Activate-InvoicerButton 'Cancel'
+$null = Find-InvoicerButton 'Add vendor'
+Write-Host 'Dashboard and vendor form passed without saving any sample records.'

@@ -32,6 +32,14 @@ Choose **Change picture** to set a sidebar photo. The supplier logo on PDFs is c
 
 The date menu starts on **All dates**. Click a summary or payment tab, search and sort columns, then export the matching CSV. Payment status opens the payment history. The page icon exports the saved PDF. Open the row menu for Duplicate, Drive link, Share or upload retries.
 
+## Dashboard and vendors
+
+Choose **Dashboard** for the current month’s receipts, paid expenses and net cash flow. A customer payment counts on the day received, including payments against older invoices. Reference TDS and unpaid invoices are excluded. Net cash flow is receipts less expenses recorded in this business. It does not tell you the bank balance or taxable profit.
+
+The chart shows six calendar months. Select a pair of bars or use the month picker to move through time. The figures compare a completed month with the preceding full month. For a month in progress, the comparison runs through the same day of the preceding month or its last day, whichever comes first.
+
+Choose **Vendors → Add vendor** to save a recurring payee. Only the name is required. Set an optional category and usual payment method, then choose **Record expense** to use them. Link old entries individually in **Expenses → Edit → Saved vendor**. Check the payee before saving. Vendor totals include only linked records, across all dates. Renaming or archiving a vendor preserves prior bills. Archived vendors can be restored in the Archived tab.
+
 ## Expenses
 
 Choose **Expenses → Record expense** for money this business has already paid out. Enter the payee, amount in rupees, payment date, category and payment method. Choose a category such as Fuel or Loading & unloading, or type a new one. A bill number, UTR and trip notes are optional. Select **Save expense** or press **Ctrl+S**. No sales invoice or customer is required.
@@ -39,6 +47,10 @@ Choose **Expenses → Record expense** for money this business has already paid 
 The register shows the total paid out for the matching entries. Search by payee, reference, method or notes, select a category, or set either or both dates. Both dates are inclusive. Choose **Edit** to correct an entry or **Remove** inside the form to remove a record after confirmation.
 
 Expenses are stored separately in each business profile and included in full workspace backups. They stay out of customer statements, invoice reports, invoice balances, GST and receipt TDS. Recording or removing an expense does not move money or reverse a bank payment.
+
+Choose **Attach files** when adding or editing an expense. Save up to five PDF, JPEG or PNG files per expense, up to 5 MB per file and 10 MB combined. Reopen **Edit** to view a photo, save a copy or remove a file. Changes take effect when you save the expense. Removing the expense removes its files. Full workspace backups, including any enabled Drive backups, contain vendor details and attachments. Keep backups private.
+
+Choose **Report → Expense report** to select both dates and an optional category. The preview and PDF show amounts paid by category and payment method. Leave **Include details** on to add dated payments, payees, references and notes. The PDF excludes attached files. The shortcut from Expenses carries through dates and category only. The Dashboard shortcut uses the selected month through the last displayed date.
 
 ## UPI and payment records
 

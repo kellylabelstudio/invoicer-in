@@ -77,6 +77,21 @@ fn initialize(db: &Connection) -> Result<()> {
                  revision INTEGER NOT NULL CHECK(revision>0)
              ) STRICT;
              CREATE INDEX IF NOT EXISTS expenses_day ON expenses(day);
+             CREATE INDEX IF NOT EXISTS payments_day ON payments(day);
+             CREATE TABLE IF NOT EXISTS vendors (
+                 id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                 data TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0)
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS expense_vendors (
+                 expense TEXT PRIMARY KEY REFERENCES expenses(id) ON DELETE CASCADE,
+                 vendor TEXT NOT NULL REFERENCES vendors(id)
+             ) STRICT;
+             CREATE INDEX IF NOT EXISTS vendor_expenses ON expense_vendors(vendor);
+             CREATE TABLE IF NOT EXISTS expense_files (
+                 id TEXT PRIMARY KEY, expense TEXT NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+                 name TEXT NOT NULL, data BLOB NOT NULL CHECK(length(data) BETWEEN 1 AND 5242880)
+             ) STRICT;
+             CREATE INDEX IF NOT EXISTS receipt_expense ON expense_files(expense);
              CREATE TABLE IF NOT EXISTS workspace_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )
         .map_err(error)?;
@@ -849,7 +864,7 @@ pub fn restore_from(db: &mut Connection, path: &Path, safety: &Path) -> Result<(
     customers(&candidate)?;
     services(&candidate)?;
     invoices(&candidate)?;
-    crate::expenses::list(&candidate)?;
+    crate::books::validate_backup(&candidate)?;
     let foreign_errors: i64 = candidate
         .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
             r.get(0)
@@ -1199,7 +1214,8 @@ mod workflow_tests {
         sample_invoice(&mut db);
         backup_to(&db, &root.join("old.sqlite")).unwrap();
         let old = Connection::open(root.join("old.sqlite")).unwrap();
-        old.execute_batch("DROP TABLE expenses; DROP TABLE payments; DROP TABLE services; DROP TABLE workspace_meta;")
+        old.execute_batch("DROP TABLE expense_files; DROP TABLE expense_vendors; DROP TABLE vendors;
+                           DROP TABLE expenses; DROP TABLE payments; DROP TABLE services; DROP TABLE workspace_meta;")
             .unwrap();
         drop(old);
         restore_from(
