@@ -142,6 +142,8 @@ fn snapshot(store: &Store, creds: &Credentials) -> Result<String> {
         db.execute("VACUUM INTO ?1",[path.to_string_lossy().as_ref()]).map_err(store::error)?;
         business
     };
+    // Back up invoice and workspace records, but never automatically upload receipt files.
+    crate::expenses::exclude_receipts_from_cloud_snapshot(&path)?;
     let checksum = digest(&path)?;
     let root = folder(&client,&token,"root",&key,&format!("Invoicer In - {name}"))?;
     let parent = folder(&client,&token,&root,"backups","Workspace backups")?;

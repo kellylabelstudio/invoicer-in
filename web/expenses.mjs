@@ -1,6 +1,7 @@
 import {escapeHtml as e, displayDate} from './document.mjs';
 import {shortDay} from './register.mjs';
 import {harbour} from './harbour.mjs';
+import {buildExpenseReport,expenseMoney,expensePdf} from './expense-report.mjs';
 
 const categories = ['Fuel', 'Tolls & parking', 'Freight & transport', 'Loading & unloading',
   'Vehicle maintenance', 'Driver allowance', 'Office expenses', 'Other'];
@@ -53,7 +54,7 @@ export function expensesView(icon, waves) {
     <section class="card register-card">
       <div class="regtop">
         <div class="regname"><h2>Expense register</h2><span id="expense-feedback" role="status"></span></div>
-        <button id="add-expense" class="primary" type="button" disabled>${icon('plus')}Record expense</button>
+        <div class="actions"><button id="expense-pdf" type="button" disabled>${icon('report')}Export PDF</button><button id="add-expense" class="primary" type="button" disabled>${icon('plus')}Record expense</button></div>
       </div>
       <div class="expense-filters">
         <label class="field"><span>Search expenses</span><span class="search">${icon('search')}<input type="search" name="expenseSearch" placeholder="Payee, method, reference…" aria-label="Search expenses"></span></label>
@@ -62,6 +63,7 @@ export function expensesView(icon, waves) {
         <label class="field"><span>To</span><input type="date" id="expense-to" min="0001-01-01" max="9999-12-31"></label>
         <button type="button" class="subtle" id="expense-clear">Reset</button>
       </div>
+      <div id="expense-category-summary" aria-label="Matching expense totals by category"></div>
       <div id="expense-rows"></div>
     </section>
     <dialog id="expense-editor" aria-labelledby="expense-title"></dialog>
@@ -88,12 +90,14 @@ function expenseRows(rows, hasRecords, icon) {
   </table></div>`;
 }
 
-function expenseForm(row, records, today, icon) {
+function expenseForm(row, records, today, icon, vendors) {
   const editing = Boolean(row);
   return `<form autocomplete="off">
     <h2 id="expense-title">${editing ? 'Edit expense' : 'Record expense'}</h2>
     <p>Log a payment already made. This won’t send money or change customer balances.</p>
     <div class="grid">
+      <label class="field full"><span>Vendor (optional)</span>
+        <select name="vendorId"><option value="">Unlinked expense</option>${vendors.filter(v=>!v.archived||v.id===row?.vendorId).map(v=>`<option value="${e(v.id)}" ${v.id===row?.vendorId?'selected':''}>${e(v.name)}${v.archived?' (archived)':''}</option>`).join('')}</select></label>
       <label class="field full"><span>Paid to</span>
         <input name="payee" list="expense-payees" required maxlength="120" placeholder="Supplier, driver or business" value="${e(row?.payee)}">
         <datalist id="expense-payees">${unique(records.map(r => r.payee)).map(option).join('')}</datalist>
@@ -113,6 +117,7 @@ function expenseForm(row, records, today, icon) {
       <label class="field full"><span>Notes (optional)</span>
         <textarea name="notes" maxlength="500" rows="2" placeholder="Trip, vehicle or reason for payment">${e(row?.notes)}</textarea></label>
     </div>
+    ${editing?`<section class="receipt-panel" aria-label="Receipt attachments"><h3>Receipt attachments</h3><p>Up to five PDF, JPEG or PNG files, 10 MiB each. These files are saved immediately to this expense and included in local backups, not Drive backups.</p><div id="expense-receipt-list" aria-live="polite">Loading attached receipts…</div><button type="button" id="expense-attach" disabled>${icon('plus')} Attach receipt</button></section>`:'<p class="muted">After saving this expense, you can attach its receipts from Edit.</p>'}
     <div class="notice error" role="alert"></div>
     <div class="modal-actions">
       ${editing ? '<button type="button" class="subtle" id="remove-expense">Remove</button>' : ''}
@@ -122,10 +127,11 @@ function expenseForm(row, records, today, icon) {
   </form>`;
 }
 
-export async function bindExpenses(page, {invoke, icon, today, confirm, state}) {
+export async function bindExpenses(page, {invoke, icon, today, confirm, state, notify, fontBytes, asBase64}) {
   const find = selector => page.querySelector(selector);
   const dialog = find('#expense-editor');
   const add = find('#add-expense');
+  const pdfButton=find('#expense-pdf'), categorySummary=find('#expense-category-summary');
   const search = find('[type=search]');
   const category = find('#expense-category');
   const from = find('#expense-from'), to = find('#expense-to');
@@ -135,9 +141,9 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state}) 
   const clear = find('#expense-clear');
   const feedback = find('#expense-feedback');
   let feedbackTimer;
-  let records;
+  let records,vendors,visibleReport=null;
   try {
-    records = await invoke('list_expenses');
+    [records,vendors] = await Promise.all([invoke('list_expenses'),invoke('list_vendors')]);
   } catch (error) {
     count.textContent = 'Expenses unavailable';
     table.textContent = 'Reopen Expenses to retry. ' + (error.message ?? error);
@@ -160,12 +166,16 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state}) 
       if (!from.validity.valid || !to.validity.valid) throw Error('Enter valid dates or clear the date fields.');
       const result = expenseRegister(records, filters);
       const n = result.rows.length;
+      visibleReport=buildExpenseReport(result.rows,filters);
+      categorySummary.innerHTML=visibleReport.categories.slice(0,8).map(c=>`<div><span>${e(c.name)} · ${c.count}</span><b>${expenseMoney(c.paise)}</b></div>`).join('')+(visibleReport.categories.length>8?'<small>Export PDF for all categories.</small>':'');
+      pdfButton.disabled=!n;
       total.textContent = result.total;
       count.textContent = `${n} expense${n === 1 ? '' : 's'} · ${active ? 'Matching filters' : 'All dates'}`;
       table.innerHTML = expenseRows(result.rows, records.length > 0, icon);
       return result.rows;
     } catch (error) {
       total.textContent = '—';
+      visibleReport=null;pdfButton.disabled=true;categorySummary.replaceChildren();
       count.textContent = 'Check filters';
       table.textContent = error.message;
       return [];
@@ -179,9 +189,13 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state}) 
 
   function editor(row) {
     const id = row?.id ?? crypto.randomUUID();
-    dialog.innerHTML = expenseForm(row, records, today(), icon);
+    dialog.innerHTML = expenseForm(row, records, today(), icon, vendors);
     const form = dialog.querySelector('form');
     form.elements.method.value = row?.method ?? '';
+    form.elements.vendorId.onchange=()=>{
+      const selected=vendors.find(v=>v.id===form.elements.vendorId.value);
+      if(selected)form.elements.payee.value=selected.name;
+    };
     const errorBox = form.querySelector('[role=alert]');
     const cancel = find('#cancel-expense');
     const remove = find('#remove-expense');
@@ -198,7 +212,7 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state}) 
       if (state.locked) return;
       errorBox.textContent = '';
       if (removing && !await confirm('Remove expense?',
-          `Remove ${money(row.paise)} paid to ${row.payee} on ${shortDay(row.day)} from this register? This won’t reverse the payment.`,
+          `Remove ${money(row.paise)} paid to ${row.payee} on ${shortDay(row.day)} from this register? Any attached receipts will also be removed. This won’t reverse the payment.`,
           'Remove expense')) return;
       state.locked = true;
       try {
@@ -208,7 +222,7 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state}) 
         } else {
           const fields = Object.fromEntries(new FormData(form));
           const {amount, ...details} = fields;
-          const value = {...details, id, revision: row?.revision ?? 0, paise: expensePaise(amount)};
+          const value = {...details, vendorId:details.vendorId||null, id, revision: row?.revision ?? 0, paise: expensePaise(amount)};
           const saved = await invoke('save_expense', {value});
           if (row) records[records.indexOf(row)] = saved;
           else records.unshift(saved);
@@ -231,12 +245,58 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state}) 
         state.locked = false;
       }
     }
+    if(row) {
+      const receiptList=find('#expense-receipt-list'), attach=find('#expense-attach');
+      let files=[];
+      async function refreshReceipts(){
+        if(!receiptList?.isConnected)return;
+        try {
+          files=await invoke('list_expense_receipts',{expenseId:id});
+          if(!receiptList.isConnected)return;
+          receiptList.innerHTML=files.length?files.map(file=>`<div class="receipt-row"><span><b>${e(file.name)}</b><br>${Math.ceil(file.size/1024)} KiB</span><button type="button" data-receipt-export="${e(file.id)}" aria-label="Save copy of ${e(file.name)}">Save copy</button><button type="button" data-receipt-remove="${e(file.id)}" aria-label="Remove ${e(file.name)}">Remove</button></div>`).join(''):'<p>No files attached.</p>';
+          attach.disabled=files.length>=5;
+        }catch(error){receiptList.textContent='Unable to list receipts. '+(error.message??error);attach.disabled=true;}
+      }
+      async function receiptAction(action,file){
+        if(state.locked)return;
+        if(action==='remove'&&!await confirm('Remove receipt file?',`Remove ${file.name} from this expense? The original file is unchanged.`,'Remove receipt'))return;
+        state.locked=true;form.inert=true;errorBox.textContent='';
+        try{
+          if(action==='attach')await invoke('attach_expense_receipt',{expenseId:id,revision:row.revision});
+          if(action==='remove')await invoke('delete_expense_receipt',{expenseId:id,id:file.id,revision:row.revision});
+          if(action==='export') {
+            if(await invoke('export_expense_receipt',{expenseId:id,id:file.id}))notify('Receipt copy saved.');
+          }
+          await refreshReceipts();
+        } catch(error){errorBox.textContent=error.message??error;}
+        finally{state.locked=false;form.inert=false;}
+      }
+      attach.onclick=()=>receiptAction('attach');
+      receiptList.onclick=event=>{
+        const target=event.target.closest('button[data-receipt-remove],button[data-receipt-export]');
+        if(!target)return;
+        const remove=target.dataset.receiptRemove, selected=files.find(f=>f.id===(remove??target.dataset.receiptExport));
+        if(selected)receiptAction(remove?'remove':'export',selected);
+      };
+      refreshReceipts();
+    }
     form.onsubmit = event => { event.preventDefault(); write(false); };
     if (remove) remove.onclick = () => write(true);
     dialog.showModal();
     form.elements.payee.focus();
   }
 
+  pdfButton.onclick=async()=>{
+    if(!visibleReport||!visibleReport.count||state.locked)return;
+    const report=visibleReport;
+    state.locked=true;pdfButton.disabled=true;
+    try{
+      const bytes=await expensePdf({report,seller:state.settings.seller??{},generated:today(),fontBytes:await fontBytes()});
+      const dates=report.records.map(r=>r.day).sort();
+      if(await invoke('export_report',{from:report.from||dates[0],to:report.to||dates.at(-1),customer:null,kind:'expenses',pdf:asBase64(bytes)}))notify('Expense report saved.');
+    }catch(error){notify(error.message??error,true);}
+    finally{state.locked=false;if(page.isConnected)paint();}
+  };
   add.disabled = false;
   add.onclick = () => editor();
   table.onclick = event => {

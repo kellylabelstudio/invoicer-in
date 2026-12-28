@@ -1,0 +1,58 @@
+#sales { display: grid; gap: 16px; min-width: 0; }
+#sales .sales-heading { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; }
+#sales .sales-heading h1 { font-size: clamp(24px,2.3vw,31px); letter-spacing:-1px; margin:0; line-height:1.2; }
+#sales .sales-heading p { font-size:13px; color:var(--muted); margin:5px 0 0; max-width:63ch; }
+#sales .sales-heading .eyebrow { display:block; color:var(--accent-ink); font-size:12px; margin-bottom:4px; }
+#sales .sales-period { display:flex; align-items:flex-end; justify-content:space-between; gap:14px; flex-wrap:wrap; }
+#sales .sales-presets { display:flex; gap:4px; flex-wrap:wrap; background:var(--surface-raised); border-radius:12px; padding:4px; }
+#sales .sales-presets button { background:transparent; border:1px solid transparent; color:var(--muted); min-height:34px; border-radius:9px; font-size:12px; padding-inline:12px; }
+#sales .sales-presets button[aria-pressed=true] { background:var(--surface); border-color:var(--border); color:var(--accent-ink); font-weight:650; }
+#sales .sales-dates { display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap; }
+#sales .sales-dates .field { min-width:135px; }
+#sales .sales-dates button { min-height:36px; }
+#sales .sales-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+#sales .sales-metric { padding:17px; display:flex; flex-direction:column; gap:9px; min-width:0; min-height:118px; }
+#sales .sales-metric-label { display:flex; align-items:center; gap:7px; color:var(--muted); font-size:13px; font-weight:550; }
+#sales .sales-metric-label .ico { width:17px; height:17px; }
+#sales .sales-metric strong { font-size:clamp(20px,1.9vw,30px); line-height:1.2; font-weight:690; letter-spacing:-.9px; overflow-wrap:anywhere; }
+#sales .sales-metric small { color:var(--muted); font-size:11.5px; margin-top:auto; }
+:root #sales .sales-highlight { background:var(--deep); color:#fff; border-color:transparent; }
+:root[data-visual-mode=beautiful] #sales .sales-highlight { background:linear-gradient(135deg,var(--deep),color-mix(in srgb,var(--deep) 50%, #317e78)); }
+#sales .sales-highlight :is(.sales-metric-label,small) { color:inherit; opacity:.94; }
+#sales .sales-register .regtop { align-items:center; flex-wrap:wrap; }
+#sales .sales-help { margin:4px 20px 12px; color:var(--muted); font-size:12px; }
+#sales .sales-filters { display:grid; gap:10px; grid-template-columns:1.2fr 1fr 1.2fr auto; align-items:end; padding:0 20px 16px; }
+#sales .sales-filters :is(input,select,button) { min-width:0; width:100%; min-height:37px; font-size:13px; }
+#sales .sales-status { padding:0 20px 12px; color:var(--muted); }
+#sales .sales-status:empty { display:none; }
+#sales .sales-status.sales-error { color:var(--error-text); }
+#sales .sales-table table { min-width:650px; }
+#sales .sales-table :is(td,th) { padding:11px 10px; font-size:12px; }
+#sales .sales-table :is(td,th):first-child { padding-left:20px; }
+#sales .sales-table :is(td,th):last-child { padding-right:20px; }
+#sales .sales-table td strong { font-weight:650; }
+#sales .sales-table td small { display:block; color:var(--muted); margin-top:4px; overflow-wrap:anywhere; }
+#sales .sales-table button { min-height:29px; font-size:12px; padding:4px 7px; gap:4px; }
+#sales .sales-table .sales-invoice-link { color:var(--accent-ink); background:transparent; border:0; text-align:left; padding-left:0; }
+#sales .sales-table .sales-invoice-link .ico { width:14px; }
+#sales .sales-table .sales-money { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+#sales .sales-filter-total { padding:12px 20px; color:var(--muted); border-top:1px solid var(--border); font-size:12px; line-height:1.5; }
+@media(max-width:1080px) {
+  #sales .sales-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #sales .sales-heading { align-items:flex-start; flex-wrap:wrap; }
+}
+@media(max-width:780px) {
+  #sales .sales-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:580px) {
+  #sales .sales-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  #sales .sales-metric { padding:12px; min-height:auto; }
+  #sales .sales-metric-label { font-size:12px; }
+  #sales .sales-filters { padding-inline:12px; }
+  #sales .sales-dates { width:100%; }
+  #sales .sales-dates .field { flex:1; min-width:120px; }
+}
+@media(forced-colors:active) {
+  #sales .sales-highlight { background:Canvas; color:CanvasText; border:1px solid CanvasText; }
+  #sales .sales-presets button[aria-pressed=true] { border:1px solid Highlight; }
+}

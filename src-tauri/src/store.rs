@@ -80,6 +80,7 @@ fn initialize(db: &Connection) -> Result<()> {
              CREATE TABLE IF NOT EXISTS workspace_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )
         .map_err(error)?;
+    crate::expenses::initialize(db)?;
     Ok(())
 }
 
@@ -850,6 +851,7 @@ pub fn restore_from(db: &mut Connection, path: &Path, safety: &Path) -> Result<(
     services(&candidate)?;
     invoices(&candidate)?;
     crate::expenses::list(&candidate)?;
+    crate::expenses::validate_related(&candidate)?;
     let foreign_errors: i64 = candidate
         .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
             r.get(0)
