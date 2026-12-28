@@ -1,0 +1,29 @@
+/* More space for the broader financial workflow, without changing invoice paper styles. */
+#vendors-page .pagehead{margin-bottom:18px}
+.vendor-overview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:18px}
+.vendor-overview strong{display:block;font-size:30px;line-height:1.2;margin-top:8px;font-weight:700;letter-spacing:-.8px}
+#vendor-feedback{color:var(--soft-green);font-size:12px}
+#vendors-page .regtop{flex-wrap:wrap;gap:12px}
+#vendors-page .regtop>label:last-child{font-size:12px;display:flex;align-items:center;gap:6px;white-space:nowrap}
+#vendors-page td{overflow-wrap:anywhere;max-width:210px}
+#vendor-editor{width:540px;max-width:95vw;max-height:90dvh;padding:24px;border-radius:20px;overflow:auto}
+#vendor-editor .grid{margin-top:16px;gap:14px}
+#vendor-editor .notice:empty{display:none}
+#vendor-editor .modal-actions{margin-top:18px;flex-wrap:wrap}
+#vendor-archive{margin-right:auto}
+#expense-editor .receipt-panel{border:1px solid var(--border);border-radius:12px;padding:12px;margin-top:16px;background:var(--surface-raised)}
+#expense-editor .receipt-panel h3{margin:0 0 5px;font-size:15px}
+#expense-editor .receipt-panel p{margin:4px 0 10px;font-size:12px}
+#expense-editor .receipt-row{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)}
+#expense-editor .receipt-row:last-child{border-bottom:0}
+#expense-editor .receipt-row>span{flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px}
+#expense-editor .receipt-row button{min-height:30px;padding:4px 8px}
+#expense-category-summary{display:flex;flex-wrap:wrap;gap:8px;padding:0 22px 16px}
+#expense-category-summary:empty{display:none}
+#expense-category-summary>div{border:1px solid var(--border);border-radius:10px;padding:7px 10px;display:grid;gap:3px}
+#expense-category-summary span{font-size:12px;color:var(--muted)}
+#expense-category-summary b{font-variant-numeric:tabular-nums}
+#expenses .regtop .actions{flex-wrap:wrap}
+:root .shell .sidebar .nav button{min-height:40px}
+@media(max-height:780px){:root .shell .sidebar .nav button{min-height:34px}:root .shell .sidebar .sidebar-create{margin-bottom:12px}.route-space{display:none}}
+@media(max-width:590px){.vendor-overview{gap:8px}.vendor-overview strong{font-size:24px}#vendor-editor{padding:16px}:root .shell .sidebar .nav{flex-wrap:wrap;justify-content:center}#expense-category-summary{padding-inline:15px}}

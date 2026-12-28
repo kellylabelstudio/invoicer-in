@@ -263,7 +263,15 @@ async fn report_data(data: Data<'_>, from: String, to: String) -> Result<Value> 
 }
 
 #[tauri::command]
-async fn export_report(app: AppHandle, from: String, to: String, customer: Option<String>, pdf: String) -> Result<bool> {
+async fn finance_data(data: Data<'_>, from: String, to: String) -> Result<Value> {
+    let data=Arc::clone(data.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        report::financial_snapshot(&mut *data.lock()?, &from, &to)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn export_report(app: AppHandle, from: String, to: String, customer: Option<String>, pdf: String, kind: Option<String>) -> Result<bool> {
     tauri::async_runtime::spawn_blocking(move || {
         report::check_range(&from, &to)?;
         if pdf.len() > 45_000_000 {
@@ -273,14 +281,16 @@ async fn export_report(app: AppHandle, from: String, to: String, customer: Optio
         if !bytes.starts_with(b"%PDF-") {
             return Err("The report PDF could not be created.".into());
         }
-        let prefix = match customer {
+        let prefix = if kind.as_deref() == Some("expenses") {
+            "expense-report".to_string()
+        } else { match customer {
             Some(name) => {
                 let safe = name.split(|c: char| !c.is_alphanumeric())
                     .filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
                 format!("statement-{}", safe.chars().take(64).collect::<String>())
             }
             None => "invoice-summary".to_owned(),
-        };
+        } };
         let Some(path) = app.dialog().file().add_filter("PDF", &["pdf"])
             .set_file_name(format!("{prefix}-{from}-to-{to}.pdf"))
             .blocking_save_file() else { return Ok(false); };
@@ -304,6 +314,28 @@ async fn export_register(app: AppHandle, csv: String) -> Result<bool> {
             .file()
             .add_filter("CSV", &["csv"])
             .set_file_name("invoice-register.csv")
+            .blocking_save_file()
+        else {
+            return Ok(false);
+        };
+        fs::write(path.into_path().map_err(|e| e.to_string())?, csv).map_err(|e| e.to_string())?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn export_sales_register(app: AppHandle, csv: String) -> Result<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if csv.len() > 10_000_000 {
+            return Err("The register exceeds the supported export size.".into());
+        }
+        let Some(path) = app
+            .dialog()
+            .file()
+            .add_filter("CSV", &["csv"])
+            .set_file_name("sales-receipt-register.csv")
             .blocking_save_file()
         else {
             return Ok(false);
@@ -485,6 +517,61 @@ fn delete_expense(data: Data<'_>, id: String, revision: u32) -> Result<()> {
 }
 
 #[tauri::command]
+fn list_vendors(data: Data<'_>) -> Result<Vec<expenses::Vendor>> {
+    expenses::list_vendors(&*data.lock()?)
+}
+
+#[tauri::command]
+fn save_vendor(data: Data<'_>, value: expenses::Vendor) -> Result<expenses::Vendor> {
+    expenses::save_vendor(&*data.lock()?, value)
+}
+
+#[tauri::command]
+fn list_expense_receipts(data: Data<'_>, expense_id: String) -> Result<Vec<expenses::ReceiptMeta>> {
+    expenses::list_receipts(&*data.lock()?, &expense_id)
+}
+
+#[tauri::command]
+async fn attach_expense_receipt(app: AppHandle, data: Data<'_>, expense_id: String, revision: u32) -> Result<Option<expenses::ReceiptMeta>> {
+    let data = Arc::clone(data.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let profile = profiles::identifier(&*data.lock()?)?.to_owned();
+        let Some(path) = app.dialog().file().add_filter("Receipt (PDF or images)", &["pdf","jpg","jpeg","png"]).blocking_pick_file() else { return Ok(None); };
+        let selected = expenses::read_selected_receipt(&path.into_path().map_err(|e| e.to_string())?)?;
+        let db = data.lock()?;
+        if profiles::identifier(&db)? != profile { return Err("The active profile changed. Reopen the expense.".into()); }
+        expenses::attach_receipt(&db, &expense_id, revision, selected).map(Some)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn export_expense_receipt(app: AppHandle, data: Data<'_>, expense_id: String, id: String) -> Result<bool> {
+    let data = Arc::clone(data.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let (meta, bytes) = expenses::get_receipt(&*data.lock()?, &expense_id, &id)?;
+        let ext = match meta.mime.as_str() {
+            "application/pdf" => "pdf",
+            "image/png" => "png",
+            "image/jpeg" => "jpg",
+            _ => return Err("Unsupported receipt format.".into()),
+        };
+        let Some(path) = app.dialog().file().add_filter("Receipt", &[ext]).set_file_name(meta.name).blocking_save_file() else { return Ok(false); };
+        let path = path.into_path().map_err(|e| e.to_string())?;
+        let actual = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+        if !actual.eq_ignore_ascii_case(ext) && !(ext == "jpg" && actual.eq_ignore_ascii_case("jpeg")) {
+            return Err(format!("Choose a file name ending in .{ext}."));
+        }
+        fs::write(path, bytes).map_err(|e| e.to_string())?;
+        Ok(true)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn delete_expense_receipt(data: Data<'_>, expense_id: String, id: String, revision: u32) -> Result<()> {
+    expenses::delete_receipt(&*data.lock()?, &expense_id, &id, revision)
+}
+
+#[tauri::command]
 fn list_payments(data: Data<'_>, invoice: String) -> Result<Vec<Value>> {
     store::payments(&*data.lock()?, &invoice)
 }
@@ -651,6 +738,13 @@ fn main() {
             list_expenses,
             save_expense,
             delete_expense,
+            list_vendors,
+            save_vendor,
+            list_expense_receipts,
+            attach_expense_receipt,
+            export_expense_receipt,
+            delete_expense_receipt,
+            export_sales_register,
             list_payments,
             save_payment,
             delete_payment,
@@ -678,6 +772,7 @@ fn main() {
             export_invoice,
             export_register,
             report_data,
+            finance_data,
             export_report,
             import_legacy,
             backup,

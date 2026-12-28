@@ -24,6 +24,15 @@ Extract the beta ZIP and run the setup executable. Open **Invoicer In** from the
 
 The freight template follows the supplied SSKT layout and uses fictional data in its editor preview. Supplier names, logos, GSTINs and contacts are configured locally. In Settings, enter bank transfer details and enable the smaller bank QR on each invoice that should carry it. It encodes text for manual bank transfer. The default freight PDF has one upper-right invoice QR. To adopt the corrected preset after saving an older custom layout, load **Freight · SSKT layout** in the layout editor and select **Save layout**.
 
+## Beta 17 financial workspace
+
+- Dashboard: actual receipt-date cash in, paid expenses and net cash movement, with billed invoice totals separately. Compare date ranges and inspect monthly trends and expense categories. It is not a profit-and-loss calculation, bank balance or automatic reconciliation.
+- Sales & receipts: date-filtered customer payment register with cash and informational TDS totals, direct access to existing payment editing, and CSV export. Payments against older invoices appear in the date paid, not when billed.
+- Expenses: filtered category totals and downloadable A4 expense PDF reports. Record an expense, then use Edit → Attach receipt to select existing PDF/JPEG/PNG documents (up to five per expense, 10 MiB each). Attachments are verified and stored inside the local profile database; save copies through the local file dialog.
+- Vendors: reusable supplier/contact directory with archive and restore; existing expenses retain historical payee names. Vendors and expense records are included in workspace backups.
+- **Backups:** local SQLite backups include attached receipt files. New Google Drive workspace backups exclude attachment files to avoid silently uploading documents; restoring a Drive backup does not restore those files. Create a local backup first.
+- Existing GST calculations, invoice templates, payment balances and TDS treatment are unchanged. Live Drive/UPI verification and automatic bank reconciliation remain separate external steps.
+
 ## Business profiles and invoice register
 
 Select the profile at the bottom of the sidebar to add or switch businesses. The original workspace stays in its original database. Each additional business gets a separate database, invoice sequence, drafts, payments, supplier settings, picture and Google Drive credentials. Switching reopens the interface and keeps pending uploads for the next time that business is active. Profiles share the Windows account and app appearance preferences. They do not provide password protection.

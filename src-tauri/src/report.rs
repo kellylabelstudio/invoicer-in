@@ -90,11 +90,84 @@ pub fn snapshot(db: &mut Connection, from: &str, to: &str) -> Result<Value> {
     Ok(json!({"invoices":invoices,"receipts":receipts}))
 }
 
+// Financial and receipt registers read the recorded amounts directly. Unlike
+// invoice/GST reports, the cash view does not recompute historical invoice lines.
+// One transaction prevents mixing receipt/expense snapshots across profiles.
+pub fn financial_snapshot(db: &mut Connection, from: &str, to: &str) -> Result<Value> {
+    check_range(from,to)?;
+    let tx=db.transaction().map_err(error)?;
+    let mut invoices=Vec::new();
+    let mut receipts=Vec::new();
+    let mut expenses=Vec::new();
+    {
+        let mut stmt=tx.prepare("SELECT id,number,day,total FROM invoices WHERE day BETWEEN ?1 AND ?2 ORDER BY day,number").map_err(error)?;
+        let mut rows=stmt.query(params![from,to]).map_err(error)?;
+        while let Some(r)=rows.next().map_err(error)? {
+            invoices.push(json!({"id":r.get::<_,String>(0).map_err(error)?, "number":r.get::<_,String>(1).map_err(error)?,
+                "date":r.get::<_,String>(2).map_err(error)?, "total":r.get::<_,i64>(3).map_err(error)?}));
+        }
+    }
+    {
+        let mut stmt=tx.prepare(
+            "SELECT p.day,p.amount,i.id,i.number,i.day,
+             COALESCE(json_extract(i.data,'$.buyer.name'),''),
+             COALESCE(json_extract(p.data,'$.method'),''),
+             COALESCE(json_extract(p.data,'$.reference'),''),
+             json_extract(i.data,'$.buyer.gstin'),json_extract(i.data,'$.buyer.address'),
+             json_extract(i.data,'$.buyer.address2'),json_extract(p.data,'$.tdsPaise')
+             FROM payments p JOIN invoices i ON i.id=p.invoice
+             WHERE p.day BETWEEN ?1 AND ?2 ORDER BY p.day,i.number,p.rowid").map_err(error)?;
+        let mut rows=stmt.query(params![from,to]).map_err(error)?;
+        while let Some(r)=rows.next().map_err(error)? {
+            receipts.push(json!({"date":r.get::<_,String>(0).map_err(error)?, "paise":r.get::<_,i64>(1).map_err(error)?,
+                "invoiceId":r.get::<_,String>(2).map_err(error)?, "number":r.get::<_,String>(3).map_err(error)?,
+                "invoiceDate":r.get::<_,String>(4).map_err(error)?, "buyer":r.get::<_,String>(5).map_err(error)?,
+                "method":r.get::<_,String>(6).map_err(error)?, "reference":r.get::<_,String>(7).map_err(error)?,
+                "gstin":r.get::<_,Option<String>>(8).map_err(error)?, "address":r.get::<_,Option<String>>(9).map_err(error)?,
+                "address2":r.get::<_,Option<String>>(10).map_err(error)?, "tdsPaise":r.get::<_,Option<i64>>(11).map_err(error)?}));
+        }
+    }
+    {
+        let mut stmt=tx.prepare("SELECT day,amount,category FROM expenses WHERE day BETWEEN ?1 AND ?2 ORDER BY day").map_err(error)?;
+        let mut rows=stmt.query(params![from,to]).map_err(error)?;
+        while let Some(r)=rows.next().map_err(error)? {
+            expenses.push(json!({"day":r.get::<_,String>(0).map_err(error)?,"paise":r.get::<_,i64>(1).map_err(error)?,"category":r.get::<_,String>(2).map_err(error)?}));
+        }
+    }
+    tx.commit().map_err(error)?;
+    Ok(json!({"invoices":invoices,"receipts":receipts,"expenses":expenses}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::Store;
     use std::path::Path;
+    #[test]
+    fn cash_snapshot_counts_actual_receipts_and_expenses_independently() {
+        let store=Store::open(Path::new(":memory:")).unwrap();
+        let mut db=store.lock().unwrap();
+        // Historical lines may not match a legacy import; the cash ledger
+        // must still report the amounts actually recorded as received.
+        db.execute_batch("INSERT INTO invoices(id,fy,number,day,total,data) VALUES
+            ('old',2025,'Old','2025-03-31',99999,'{}'),
+            ('new',2025,'New','2025-04-01',50000,'{}');
+            INSERT INTO payments(id,invoice,amount,day,data) VALUES
+            ('receipt','old',12000,'2025-04-03','{\"tdsPaise\":500}'),
+            ('late','new',3000,'2025-05-01','{}');
+            INSERT INTO expenses(id,day,payee,category,amount,method,reference,notes,revision)
+            VALUES('sample','2025-04-03','Example','Fuel',4500,'Cash','','',1);").unwrap();
+        let snap=financial_snapshot(&mut db,"2025-04-01","2025-04-30").unwrap();
+        assert_eq!(snap["invoices"].as_array().unwrap().len(),1);
+        assert_eq!(snap["invoices"][0]["total"],50000);
+        assert_eq!(snap["receipts"].as_array().unwrap().len(),1);
+        assert_eq!(snap["receipts"][0]["paise"],12000);
+        assert_eq!(snap["receipts"][0]["tdsPaise"],500);
+        assert_eq!(snap["receipts"][0]["invoiceId"],"old");
+        assert_eq!(snap["expenses"][0]["paise"],4500);
+        assert!(financial_snapshot(&mut db,"2025-04-30","2025-04-01").is_err());
+    }
+
     #[test]
     fn report_separates_dates_and_excludes_late_payments_and_drafts() {
         let store = Store::open(Path::new(":memory:")).unwrap();
