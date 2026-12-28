@@ -24,7 +24,17 @@ Extract the beta ZIP and run the setup executable. Open **Invoicer In** from the
 
 The freight template follows the supplied SSKT layout and uses fictional data in its editor preview. Supplier names, logos, GSTINs and contacts are configured locally. In Settings, enter bank transfer details and enable the smaller bank QR on each invoice that should carry it. It encodes text for manual bank transfer. The default freight PDF has one upper-right invoice QR. To adopt the corrected preset after saving an older custom layout, load **Freight · SSKT layout** in the layout editor and select **Save layout**.
 
-## Beta 17 financial workspace
+## Beta 18 reconciliation and rollback
+
+Beta 18 is the single candidate for both earlier Beta 17 development branches (which shared a version number but used incompatible vendor and receipt-file schemas).
+
+- On opening a known older workspace, the app first writes and verifies a separate local SQLite file named `<workspace>-before-beta18-<id>.sqlite` in the same data folder. Migration is transactional. If the older schema is mixed or inconsistent, startup stops instead of guessing, changing records or starting cloud work.
+- Beta 16 expense data and either clean Beta 17 format are migrated. Existing invoice/payment/TDS amounts, historical payees, vendor details and receipt-file bytes are preserved. If a workspace has already been opened by both incompatible Beta 17 builds, keep it closed; retain the original and its backups and review the conflict before recovery.
+- Beta 18 does not downgrade or open the old Beta 17 executables against a newly migrated workspace. Rollback requires a separately preserved pre-upgrade database and its matching installer, not reuse of the migrated database. Always create a manual backup first.
+- Migrating the earlier JSON vendor/file schema pauses automatic Google Drive uploads and daily backups. Review settings before reconnecting. All new Drive workspace backups exclude receipt attachments, regardless of their originating schema, and refuse unexpected schema tables. Local backups include attached files. Previously uploaded backups are not changed or deleted.
+- Vendor GSTIN/address, expense category/payment defaults, linked paid expense history and direct Record expense are retained. JPEG and PNG receipts can be viewed locally; PDFs can be saved as copies. Existing expense payees and amounts do not change when linking to a vendor.
+
+## Financial workspace
 
 - Dashboard: actual receipt-date cash in, paid expenses and net cash movement, with billed invoice totals separately. Compare date ranges and inspect monthly trends and expense categories. It is not a profit-and-loss calculation, bank balance or automatic reconciliation.
 - Sales & receipts: date-filtered customer payment register with cash and informational TDS totals, direct access to existing payment editing, and CSV export. Payments against older invoices appear in the date paid, not when billed.

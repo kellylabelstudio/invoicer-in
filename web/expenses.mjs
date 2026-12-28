@@ -90,16 +90,16 @@ function expenseRows(rows, hasRecords, icon) {
   </table></div>`;
 }
 
-function expenseForm(row, records, today, icon, vendors) {
+function expenseForm(row, records, today, icon, vendors, prefill) {
   const editing = Boolean(row);
   return `<form autocomplete="off">
     <h2 id="expense-title">${editing ? 'Edit expense' : 'Record expense'}</h2>
     <p>Log a payment already made. This won’t send money or change customer balances.</p>
     <div class="grid">
       <label class="field full"><span>Vendor (optional)</span>
-        <select name="vendorId"><option value="">Unlinked expense</option>${vendors.filter(v=>!v.archived||v.id===row?.vendorId).map(v=>`<option value="${e(v.id)}" ${v.id===row?.vendorId?'selected':''}>${e(v.name)}${v.archived?' (archived)':''}</option>`).join('')}</select></label>
+        <select name="vendorId"><option value="">Unlinked expense</option>${vendors.filter(v=>!v.archived||v.id===row?.vendorId).map(v=>`<option value="${e(v.id)}" ${v.id===(row?.vendorId??prefill?.id)?'selected':''}>${e(v.name)}${v.archived?' (archived)':''}</option>`).join('')}</select></label>
       <label class="field full"><span>Paid to</span>
-        <input name="payee" list="expense-payees" required maxlength="120" placeholder="Supplier, driver or business" value="${e(row?.payee)}">
+        <input name="payee" list="expense-payees" required maxlength="120" placeholder="Supplier, driver or business" value="${e(row?.payee??prefill?.name)}">
         <datalist id="expense-payees">${unique(records.map(r => r.payee)).map(option).join('')}</datalist>
       </label>
       <label class="field"><span>Amount paid (₹)</span>
@@ -107,7 +107,7 @@ function expenseForm(row, records, today, icon, vendors) {
       <label class="field"><span>Paid on</span>
         <input name="day" type="date" required min="0001-01-01" max="${today}" value="${e(row?.day ?? today)}"></label>
       <label class="field"><span>Category</span>
-        <input name="category" required maxlength="60" list="expense-types" placeholder="Choose or type a category" value="${e(row?.category)}">
+        <input name="category" required maxlength="60" list="expense-types" placeholder="Choose or type a category" value="${e(row?.category??prefill?.category)}">
         <datalist id="expense-types">${unique([...categories, ...records.map(r => r.category)]).map(option).join('')}</datalist>
       </label>
       <label class="field"><span>Payment method</span>
@@ -127,7 +127,7 @@ function expenseForm(row, records, today, icon, vendors) {
   </form>`;
 }
 
-export async function bindExpenses(page, {invoke, icon, today, confirm, state, notify, fontBytes, asBase64}) {
+export async function bindExpenses(page, {invoke, icon, today, confirm, state, notify, fontBytes, asBase64,startVendorId}) {
   const find = selector => page.querySelector(selector);
   const dialog = find('#expense-editor');
   const add = find('#add-expense');
@@ -187,14 +187,22 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state, n
     paint();
   }
 
-  function editor(row) {
+  function editor(row, vendorId=null) {
     const id = row?.id ?? crypto.randomUUID();
-    dialog.innerHTML = expenseForm(row, records, today(), icon, vendors);
+    const prefill=!row&&vendors.find(v=>v.id===vendorId&&!v.archived);
+    dialog.innerHTML = expenseForm(row, records, today(), icon, vendors, prefill);
     const form = dialog.querySelector('form');
-    form.elements.method.value = row?.method ?? '';
+    form.elements.method.value = row?.method ?? prefill?.method ?? '';
+    let previous=prefill||null;
     form.elements.vendorId.onchange=()=>{
       const selected=vendors.find(v=>v.id===form.elements.vendorId.value);
-      if(selected)form.elements.payee.value=selected.name;
+      // Linking old bills must never silently alter their historical payee,
+      // category or payment method. Defaults apply only to new entries.
+      if(row||!selected)return;
+      if(!form.elements.payee.value||form.elements.payee.value===previous?.name)form.elements.payee.value=selected.name;
+      if(!form.elements.category.value||form.elements.category.value===previous?.category)form.elements.category.value=selected.category||'';
+      if(!form.elements.method.value||form.elements.method.value===previous?.method)form.elements.method.value=selected.method||'';
+      previous=selected;
     };
     const errorBox = form.querySelector('[role=alert]');
     const cancel = find('#cancel-expense');
@@ -253,7 +261,7 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state, n
         try {
           files=await invoke('list_expense_receipts',{expenseId:id});
           if(!receiptList.isConnected)return;
-          receiptList.innerHTML=files.length?files.map(file=>`<div class="receipt-row"><span><b>${e(file.name)}</b><br>${Math.ceil(file.size/1024)} KiB</span><button type="button" data-receipt-export="${e(file.id)}" aria-label="Save copy of ${e(file.name)}">Save copy</button><button type="button" data-receipt-remove="${e(file.id)}" aria-label="Remove ${e(file.name)}">Remove</button></div>`).join(''):'<p>No files attached.</p>';
+          receiptList.innerHTML=files.length?files.map(file=>`<div class="receipt-row"><span><b>${e(file.name)}</b><br>${Math.ceil(file.size/1024)} KiB</span>${["image/png","image/jpeg"].includes(file.mime)?`<button type="button" data-receipt-preview="${e(file.id)}">View</button>`: ''}<button type="button" data-receipt-export="${e(file.id)}" aria-label="Save copy of ${e(file.name)}">Save copy</button><button type="button" data-receipt-remove="${e(file.id)}" aria-label="Remove ${e(file.name)}">Remove</button></div>`).join(''):'<p>No files attached.</p>';
           attach.disabled=files.length>=5;
         }catch(error){receiptList.textContent='Unable to list receipts. '+(error.message??error);attach.disabled=true;}
       }
@@ -273,10 +281,27 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state, n
       }
       attach.onclick=()=>receiptAction('attach');
       receiptList.onclick=event=>{
-        const target=event.target.closest('button[data-receipt-remove],button[data-receipt-export]');
+        const target=event.target.closest('button[data-receipt-remove],button[data-receipt-export],button[data-receipt-preview]');
         if(!target)return;
-        const remove=target.dataset.receiptRemove, selected=files.find(f=>f.id===(remove??target.dataset.receiptExport));
-        if(selected)receiptAction(remove?'remove':'export',selected);
+        const remove=target.dataset.receiptRemove, preview=target.dataset.receiptPreview;
+        const selected=files.find(f=>f.id===(remove??preview??target.dataset.receiptExport));
+        if(!selected||state.locked)return;
+        if(preview){
+          const parent=target.closest('.receipt-row'), old=parent.querySelector('img');
+          if(old){old.remove();target.textContent='View';return;}
+          state.locked=true;form.inert=true;errorBox.textContent='';
+          (async()=>{
+            try{
+              const src=await invoke('preview_expense_receipt',{expenseId:id,id:selected.id});
+              if(!/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(src))throw Error('Invalid receipt preview.');
+              const image=new Image();image.alt=selected.name;image.src=src;
+              await image.decode();if(parent.isConnected){parent.append(image);target.textContent='Hide';}
+            }catch(error){errorBox.textContent=error.message??error;}
+            finally{state.locked=false;form.inert=false;}
+          })();
+          return;
+        }
+        receiptAction(remove?'remove':'export',selected);
       };
       refreshReceipts();
     }
@@ -307,4 +332,5 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state, n
   find('.expense-filters').oninput = paint;
   updateCategories();
   paint();
+  if(startVendorId&&vendors.some(v=>v.id===startVendorId&&!v.archived))editor(null,startVendorId);
 }

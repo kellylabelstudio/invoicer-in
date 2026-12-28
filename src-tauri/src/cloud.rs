@@ -132,12 +132,11 @@ fn digest(path: &Path) -> Result<String> {
 }
 
 fn snapshot(store: &Store, creds: &Credentials) -> Result<String> {
-    let client = client()?;
-    let token = access(&client,creds)?;
     let temp = tempfile::tempdir().map_err(|e|e.to_string())?;
     let path = temp.path().join("snapshot.sqlite");
     let (key,name) = {
         let db = store.lock()?;
+        crate::expenses::guard_cloud_receipt_schema(&db)?;
         let business = workspace(&db)?;
         db.execute("VACUUM INTO ?1",[path.to_string_lossy().as_ref()]).map_err(store::error)?;
         business
@@ -145,6 +144,10 @@ fn snapshot(store: &Store, creds: &Credentials) -> Result<String> {
     // Back up invoice and workspace records, but never automatically upload receipt files.
     crate::expenses::exclude_receipts_from_cloud_snapshot(&path)?;
     let checksum = digest(&path)?;
+    // Do not acquire cloud credentials or send anything until the copy is
+    // verified as canonical and its receipt attachments have been removed.
+    let client = client()?;
+    let token = access(&client,creds)?;
     let root = folder(&client,&token,"root",&key,&format!("Invoicer In - {name}"))?;
     let parent = folder(&client,&token,&root,"backups","Workspace backups")?;
     let filename = format!("{} - {} - {}.sqlite",name,Local::now().format("%Y-%m-%d %H%M%S"),&key[..8]);

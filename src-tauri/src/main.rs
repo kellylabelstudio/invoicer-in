@@ -567,6 +567,16 @@ async fn export_expense_receipt(app: AppHandle, data: Data<'_>, expense_id: Stri
 }
 
 #[tauri::command]
+fn preview_expense_receipt(data: Data<'_>, expense_id: String, id: String) -> Result<String> {
+    let (meta, bytes) = expenses::get_receipt(&*data.lock()?, &expense_id, &id)?;
+    if !matches!(meta.mime.as_str(), "image/png" | "image/jpeg") {
+        return Err("Only PNG and JPEG receipts can be previewed. Save a copy of a PDF to view it.".into());
+    }
+    // Verified local bytes only; no URL fetching, execution, or file upload.
+    Ok(format!("data:{};base64,{}", meta.mime, STANDARD.encode(bytes)))
+}
+
+#[tauri::command]
 fn delete_expense_receipt(data: Data<'_>, expense_id: String, id: String, revision: u32) -> Result<()> {
     expenses::delete_receipt(&*data.lock()?, &expense_id, &id, revision)
 }
@@ -717,10 +727,20 @@ fn main() {
             }
             let dir = app.path().app_local_data_dir()?;
             fs::create_dir_all(&dir)?;
-            let store = Arc::new(
-                profiles::open(&dir)
-                    .map_err(std::io::Error::other)?,
-            );
+            let store = match profiles::open(&dir) {
+                Ok(value) => Arc::new(value),
+                Err(error) => {
+                    // A deliberately blocked/mixed migration must not start
+                    // any worker or make the normal workspace interactive.
+                    if let Some(window)=app.get_webview_window("main") { let _=window.hide(); }
+                    let handle=app.handle().clone();
+                    app.dialog().message(format!("Invoicer In could not safely open this workspace. Keep your existing database and backups. Do not switch to an older Beta 17 build.\n\n{error}"))
+                        .title("Workspace upgrade stopped")
+                        .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                        .show(move |_|handle.exit(1));
+                    return Ok(());
+                }
+            };
             let gate = Arc::new(Mutex::new(()));
             drive::worker(Arc::clone(&store), Arc::clone(&gate));
             app.manage(store);
@@ -743,6 +763,7 @@ fn main() {
             list_expense_receipts,
             attach_expense_receipt,
             export_expense_receipt,
+            preview_expense_receipt,
             delete_expense_receipt,
             export_sales_register,
             list_payments,
