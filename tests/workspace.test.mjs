@@ -65,3 +65,13 @@ test('PDF review respects labeled parties and rejects AI inventions and invalid 
   assert.equal(suggestFields('Invoice Date: 31/02/2027').day,'');
   assert.equal(suggestFields('River Freight',{supplier:'River Freight'}).supplier,'River Freight');
 });
+
+test('both built-in layouts read back parties, reference, date and totals even with split headers',()=>{
+  const freight='Fictional Freight\nORIGINAL FOR RECIPIENT TAX INVOICE Sender Details:\nInvoice No: INV-0042 Invoice Date: 04/11/2026 Order No: PO-102\nName Of Buyer: Harbour Demo Works\nTaxable Value\n(Rs.)\nTotal Taxable Value: 1,500.00\nTotal Invoice Value: 1,770.00';
+  const standard='Fictional Freight\nInvoice details\nInvoice INV-0042 | 04/11/2026 | Place of supply: Maharashtra (27)\nBill to\nHarbour Demo Works\nTaxable value: ₹1,500.00\nInvoice total: ₹1,770.00';
+  for(const text of [freight,standard])assert.deepEqual(suggestFields(text),{
+    supplier:'Fictional Freight',customer:'Harbour Demo Works',reference:'INV-0042',day:'2026-11-04',
+    total:'1770.00',taxable:'1500.00',description:''});
+  assert.equal(suggestFields('Invoice total: 1,7,7').total,'');
+  assert.equal(suggestFields('Supplier: Demo',{customer:'Demo'}).customer,'');
+});

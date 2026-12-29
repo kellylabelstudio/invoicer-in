@@ -181,7 +181,7 @@ function readPdf(body,invoke,openImported,signal) {
         submit.disabled=true;
         try{
           const value=values.destination==='expense'?values.total:values.taxable;
-          if(value&&!/^\d{1,12}(\.\d{1,2})?$/.test(value))throw Error('Enter a positive rupee value with up to two decimals, or leave it blank.');
+          if(value&&(!/^\d{1,12}(\.\d{1,2})?$/.test(value)||Number(value)<=0))throw Error('Enter a positive rupee value with up to two decimals, or leave it blank.');
           await openImported(values,values.attach?file:null);
         }catch(err){status.textContent=err.message??String(err);status.scrollIntoView({block:'nearest'});}
         finally{submit.disabled=false;}
@@ -306,6 +306,11 @@ export function workspace(api) {
     if(cmd==='export'){await invoke('export_invoice',{id:target});return;}
     if(cmd==='import-pdf'&&options.data.destination==='draft'&&state.draft)
       throw Error('Finish or discard your current draft before importing a sales invoice.');
+    if(cmd==='import-pdf'&&options.data.destination==='draft'&&options.data.reference.trim()){
+      const existing=state.invoices.find(r=>r.number.toLowerCase()===options.data.reference.trim().toLowerCase());
+      if(existing&&!await confirm('Invoice number already recorded',
+        existing.number+' for '+existing.buyer+' is already in the register. Only continue for a separate new invoice.','Create separate draft'))return;
+    }
     if(!await safe())return;
     if(state.view==='draft')await api.persistDraft();
     if(state.view==='settings')state.settings=await invoke('get_settings');
