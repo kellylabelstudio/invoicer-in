@@ -2,6 +2,7 @@ import {escapeHtml as e, displayDate} from './document.mjs';
 import {shortDay} from './register.mjs';
 import {harbour} from './harbour.mjs';
 
+import {possibleDuplicate} from './ledger.mjs';
 import {categories,methods} from './vendors.mjs';
 import {bindReceipts} from './receipts.mjs';
 
@@ -197,7 +198,7 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state, a
     paint();
   }
 
-  function editor(row, vendorId) {
+  function editor(row, vendorId, imported) {
     const id = row?.id ?? crypto.randomUUID();
     dialog.innerHTML = expenseForm(row, records, today(), icon, vendors);
     const form = dialog.querySelector('form');
@@ -223,6 +224,17 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state, a
     vendor.onchange = chooseVendor;
     chooseVendor();
     const attachments = bindReceipts(form,row,{invoke,state,asBase64,errorBox});
+    if(imported?.data){
+      const {supplier,total,day,reference,description}=imported.data;
+      fields.payee.value=supplier;fields.amount.value=total;fields.reference.value=reference;
+      fields.day.value=day||'';fields.notes.value=description;
+      if(imported.file){
+        const files=new DataTransfer();
+        files.items.add(imported.file);
+        const file=form.querySelector('input[type=file]');
+        file.files=files.files;file.onchange();
+      }
+    }
     const cancel = find('#cancel-expense');
     const remove = find('#remove-expense');
     cancel.onclick = () => { if (!state.locked) dialog.close(); };
@@ -238,7 +250,7 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state, a
       if (state.locked) return;
       errorBox.textContent = '';
       if (removing && !await confirm('Remove expense?',
-          `Remove ${money(row.paise)} paid to ${row.payee} on ${shortDay(row.day)} from this register?${row.attachments?.length?' This also removes its receipt files.':''} This won’t reverse the payment.`,
+          `Remove ${money(row.paise)} paid to ${row.payee} on ${shortDay(row.day)} from this register?${row.attachments?.length?' Receipt files will move to the recycle bin.':''} This won’t reverse the payment.`,
           'Remove expense')) return;
       state.locked = form.inert = true;
       try {
@@ -249,6 +261,9 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state, a
           const fields = Object.fromEntries(new FormData(form));
           const {amount, ...details} = fields;
           const value = {...details, id, revision: row?.revision ?? 0, paise: expensePaise(amount)};
+          const existing=possibleDuplicate(records,value);
+          if(existing&&!await confirm('Possible duplicate expense',
+            `${existing.payee} · ${money(existing.paise)} · ${shortDay(existing.day)} matches the reference or the date and amount. Save another entry?`,'Save anyway'))return;
           const related = {vendorId:vendor.value||null, ...await attachments()};
           const saved = await invoke('save_expense', {value,related});
           if (row) records[records.indexOf(row)] = saved;
@@ -290,7 +305,10 @@ export async function bindExpenses(page, {invoke, icon, today, confirm, state, a
   };
   clear.onclick = resetFilters;
   find('.expense-filters').oninput = paint;
-  if (startExpense) editor(null, startExpense.vendorId);
+  if (startExpense?.id){
+    const row=records.find(r=>r.id===startExpense.id);
+    if(row)editor(row);
+  } else if(startExpense)editor(null,startExpense.vendorId,startExpense);
   updateCategories();
   paint();
 }

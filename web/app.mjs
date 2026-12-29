@@ -1,7 +1,10 @@
 import {ratePoints,withholding,defaultRate,paymentPayload,editReceiptTds,tdsPatch} from './tds.mjs';
 import {route,windowControls,connectTitlebar,paintWindowButton} from './window.mjs';
 import {harbour} from './harbour.mjs';
-import {expensesView, bindExpenses} from './expenses.mjs';
+import {workspace,toolbar,sidebarTools} from './workspace.mjs';
+import {utilitySettings} from './utilities.mjs';
+import {possibleDuplicate} from './ledger.mjs';
+import {expensesView, bindExpenses, expensePaise} from './expenses.mjs';
 import {vendorsView, bindVendors} from './vendors.mjs';
 import {dashboardView, bindDashboard, expenseSummary, inr} from './finance.mjs';
 import {checkPeriod,customerStatement,statementCustomers,presetDates,rupees,summarize} from './summary.mjs';
@@ -142,8 +145,8 @@ function frame(content){
  return '<div class="ambient" aria-hidden="true"></div><div class="shell" data-view="'+state.view+'"><aside class="sidebar"><div class="brand" data-tauri-drag-region><img width="39" height="39" src="./assets/app-icon.png" alt=""><div class="brand-text"><strong>Invoicer In</strong><span>Kelly Label Studio</span></div></div>'+
  btn('new',draft?'Open draft':'Create invoice','primary sidebar-create','aria-label="'+(draft?'Open draft':'Create invoice')+'"',draft?'invoice':'plus')+
  '<nav class="nav" aria-label="Main">'+nav.slice(0,-2).map(navItem).join('')+'</nav>'+route+'<div class="lower"><nav class="nav" aria-label="Support">'+nav.slice(-2).map(navItem).join('')+'</nav><button class="profile" data-ui="profile" aria-haspopup="menu" aria-label="Switch profile · '+e(book.name)+'">'+businessPortrait(book)+'<span class="company">'+e(book.name)+'</span>'+icon('double')+'</button></div></aside>'+
- '<main class="workspace"><div class="topbar" data-tauri-drag-region><div class="trail" data-tauri-drag-region><div class="context" data-tauri-drag-region><span class="mini-title" data-tauri-drag-region>Invoicer In</span><div class="crumb-line" data-tauri-drag-region>'+upper+'</div></div>'+(main?act('dates','<span>'+e(invoicePeriods(state.invoices).get(period)||'All dates')+'</span>'+icon('down'),'date','dates'):'')+'</div>'+
- '<div class="topbar-actions">'+act('drive',connected?'Drive connected':'Local only',connected?'okcloud':'lock','cloudstatus '+(connected?'online':''))+
+ '<main class="workspace"><div class="topbar" data-tauri-drag-region>'+sidebarTools(icon)+'<div class="trail" data-tauri-drag-region><div class="context" data-tauri-drag-region><span class="mini-title" data-tauri-drag-region>Invoicer In</span><div class="crumb-line" data-tauri-drag-region>'+upper+'</div></div>'+(main?act('dates','<span>'+e(invoicePeriods(state.invoices).get(period)||'All dates')+'</span>'+icon('down'),'date','dates'):'')+'</div>'+
+ toolbar(icon)+'<div class="topbar-actions">'+act('drive',connected?'Drive connected':'Local only',connected?'okcloud':'lock','cloudstatus '+(connected?'online':''))+
  '<div class="mats"><button type="button" class="glass-toggle" data-action="toggle-glass" data-glass-toggle aria-label="Glass appearance">'+icon('sparkles')+'<span data-glass-label>Glass</span></button><button type="button" class="display-size-button" data-action="display-settings" aria-label="Adjust display size" title="Adjust display size">'+icon('scale')+'<span data-display-size></span></button></div>'+appearanceControls(true)+windowControls+'</div></div><div class="page-body">'+content+'</div></main></div>';
 }
 const periodRows=()=>inPeriod(state.invoices,period,today());
@@ -496,7 +499,7 @@ async function uiClick(ev){
     const driveActions=status==='Uploaded'?btn('copy-link','Drive link','',attr,'cloud')+btn('share-link','Share','',attr,'people'):
       ['Failed','Retrying','Paused','Outdated'].includes(status)?btn('retry',status==='Outdated'?'Update Drive PDF':'Retry upload','',attr,'cloud'):'';
     popup(button,btn('edit-invoice','Edit invoice','',attr,'edit')+btn('payments','Payments & TDS','',attr,'coins')+
-      (r.hasPdf?btn('export','Export PDF','',attr,'load'):'')+btn('duplicate','Duplicate','',attr,'copy')+
+      (r.hasPdf?btn('export','Export PDF','',attr,'load'):'')+btn('duplicate','Duplicate','',attr,'copy')+btn('whatsapp','WhatsApp…','',attr,'people')+
       (status?'<hr><p>'+e(status)+(r.driveMessage?' · '+e(r.driveMessage):'')+'</p>'+driveActions:''));
   }
 }
@@ -590,7 +593,7 @@ function customerRows() {
   }).join('')}</tbody></table></div>`;
 }
 function customersView() {
-  return heading('Customers','Manage contacts and their default billing and shipping details.',btn('new-customer','New customer','primary','','plus'),'Address book')+
+  return heading('Customers','Manage contacts and their default billing and shipping details.','<button type="button" data-tool="balances">Outstanding</button>'+btn('new-customer','New customer','primary','','plus'),'Address book')+
     `<section class="card"><div class="listbar">${searchBox('customerSearch',state.customerFilter,'Search customers')}</div><div id="customer-rows">${customerRows()}</div></section>`;
 }
 function contactView() {
@@ -722,6 +725,7 @@ function settingsView() {
            field('clientSecret','Desktop OAuth client secret','','password','autocomplete="off"')}</div></details></details>
            <p class="muted">Choose Connect &amp; upload to automatically send all saved and future invoice PDFs to the selected account. Full workspace backups are separate.</p>`}`,
       connected?btn('connect','Reconnect','','data-id="refresh"','cloud')+btn('disconnect','Disconnect','subtle'):btn('connect','Connect Google Drive','','','cloud')+btn('connect','Connect & upload','primary','data-id="upload"','cloud'),'drive-settings')}
+    ${utilitySettings(section)}
     ${section('Local data',`<p class="muted">Import your Python invoice and customer history or create a copy of this workspace database.</p>
     ${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('import','Import from Python')+btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
     </div>`;
@@ -742,9 +746,10 @@ function render(options={}) {
   if(state.view==='payments')showTds();
   if(state.view==='settings')refreshCloudInfo();
   if(state.view==='report')bindReport(options.expensePeriod);
-  if(state.view==='dashboard')bindDashboard(q('#dashboard'),{today,invoke,icon,openExpense,openReport});
-  if(state.view==='vendors')bindVendors(q('#vendors'),{invoke,icon,state,notify,confirm,openExpense}).catch(err=>notify(err.message??err,true));
+  if(state.view==='dashboard')bindDashboard(q('#dashboard'),{today,invoke,icon,openExpense,openReport,invoices:state.invoices});
+  if(state.view==='vendors')bindVendors(q('#vendors'),{invoke,icon,state,notify,confirm,openExpense,startVendor:options.startVendor}).catch(err=>notify(err.message??err,true));
   if(state.view==='expenses')bindExpenses(q('#expenses'),{invoke,icon,today,confirm,state,asBase64,openReport,startExpense:options.startExpense}).catch(err=>notify(err.message??err,true));
+  tools.render();
   paintDisplayControls();
   paintColorControls();
   if(state.view==='draft') preview();
@@ -856,10 +861,10 @@ async function refresh() {
   const [s, customers, invoices, drive, services, info]=await Promise.all(['get_settings','list_customers','list_invoices','drive_status','list_services','app_info'].map(c=>invoke(c)));
   Object.assign(state,{settings:s,customers,invoices,drive,services,info});
 }
-async function openDraft(base=null) {
+async function openDraft(base=null,importDay='') {
   if(state.draft?.editRecord) {await persistDraft();state.draft=await invoke('get_draft');}
   if(base || !state.draft) {
-    const date=today();
+    const date=importDay||today();
     const number=await invoke('new_number',{date});
     const source=base?clone(base):{};
     delete source.payment;delete source.includePayment;delete source.paymentMethod;delete source.printDate;delete source.dueDate;
@@ -893,7 +898,7 @@ function asBase64(bytes) {
 }
 const fontBytes=()=>fetch('./assets/DejaVuSans.ttf').then(r=>{if(!r.ok)throw new Error('Invoice font could not load.');return r.arrayBuffer();});
 async function issue() {
-  if(state.locked || modal.open || businessPanel.open) return;
+  if(state.locked || modal.open || businessPanel.open || q('#workbench').open) return;
   if(!validateDraftFields())return;
   const edit=state.draft.editRecord;
   const online=state.draft.includeDriveQr;
@@ -1139,6 +1144,7 @@ document.addEventListener('click', async event => {
   if(menu.contains(button))hidePopup();
   if(state.locked && !['panel','prev-page','next-page','zoom','appearance'].includes(action)) return;
   try {
+    if(action==='whatsapp'){await tools.open('share',id);return;}
     if(action==='appearance'){setAppearance(button.dataset.appearance);return;}
     if(action==='toggle-glass'){setVisualMode(visualMode()==='beautiful'?'performance':'beautiful');return;}
     if(action==='material-mode'){setVisualMode(button.dataset.materialMode);return;}
@@ -1343,6 +1349,38 @@ document.addEventListener('click', async event => {
   } catch(err) {notify(err.message??err,true);}
 });
 
+async function launch(cmd,target,options) {
+  if(cmd==='expense'||cmd==='vendor'){
+    state.view=cmd==='expense'?'expenses':'vendors';
+    state.fieldErrors={};
+    render(cmd==='expense'?{startExpense:{id:target}}:{startVendor:target});
+    return;
+  }
+  if(cmd==='import-pdf'){
+    const {data,file}=options;
+    if(data.destination==='expense'){
+      state.view='expenses';
+      render({startExpense:{data,file}});
+    }else{
+      if(state.draft)throw Error('A draft is already open.');
+      await openDraft({buyer:{name:data.customer},notes:data.reference?'Source invoice '+data.reference:'',
+        items:[{...emptyLine(),description:data.description,unitPrice:data.taxable}]},data.day);
+    }
+    return;
+  }
+  if(cmd==='nav'&&target.endsWith('-settings')){
+    state.view='settings';render();
+    document.getElementById(target)?.scrollIntoView({block:'start'});
+    return;
+  }
+  // Route actions through the existing editor and validation handlers.
+  const action=document.createElement('button');
+  action.type='button';action.dataset.action=cmd;action.dataset.id=target;
+  document.body.append(action);
+  action.click();action.remove();
+}
+const tools=workspace({state,invoke,today,icon,confirm,launch,refresh,persistDraft,notify,render});
+
 async function start() {
   if(!globalThis.__TAURI__?.core?.invoke) {
     root.innerHTML='<div class="splash">Open this workspace from the Invoicer In desktop app.</div>';
@@ -1355,6 +1393,7 @@ async function start() {
     await document.fonts.load('10px "Invoice Sans"');
     state.exampleQr=await invoke('encode_qr',{payload:qrPayload(example(),{total:177000})});
     render();
+    tools.start();
     const desktopWindow=globalThis.__TAURI__?.window?.getCurrentWindow();
     await desktopWindow?.onCloseRequested?.(async event=>{
       event.preventDefault();
@@ -1368,11 +1407,11 @@ async function start() {
     await connectTitlebar(desktopWindow);
     setInterval(()=>{if(state.view==='settings'&&!state.locked)refreshCloudInfo();},12000);
     setInterval(async () => {
-      if(state.view!=='invoices' || state.locked || !menu.hidden || businessPanel.open) return;
+      if(state.view!=='invoices' || state.locked || !menu.hidden || businessPanel.open || q('#workbench').open) return;
       const previous=state.invoices;
       try {
         const rows=await invoke('list_invoices');
-        if(state.view!=='invoices' || state.locked || !menu.hidden || businessPanel.open || state.invoices!==previous || JSON.stringify(rows)===JSON.stringify(previous))return;
+        if(state.view!=='invoices' || state.locked || !menu.hidden || businessPanel.open || q('#workbench').open || state.invoices!==previous || JSON.stringify(rows)===JSON.stringify(previous))return;
         const searchBox=root.querySelector('[name=invoiceSearch]');
         const cursor=document.activeElement===searchBox ? [searchBox.selectionStart,searchBox.selectionEnd] : null;
         const scrollLeft=root.querySelector('.table-wrap')?.scrollLeft;
@@ -1525,7 +1564,7 @@ function paymentsView() {
 function helpView() {
   const last=state.info.lastBackup?new Date(state.info.lastBackup).toLocaleString():'Create your first workspace backup';
   return heading('Help & about','Tools to keep Invoicer In ready for your business.','','Invoicer In')+
-    `<div class="panel-list">${section('Invoicer In',`<p>Version <strong>${e(state.info.version??'')}</strong></p><p>Built by <strong>Kelly Label Studio</strong> with an invoicing workflow developed for SSKT Logistics.</p><p class="muted">We share this open-source Windows app to help Indian small businesses create, reuse and manage GST invoices. The source uses the MIT licence.</p>`,btn('project-page','Source code','','data-id="source"')+btn('project-page','Updates & release notes','','data-id="updates"'))}
+    `<div class="panel-list">${section('Invoicer In',`<button type="button" data-tool="tour">Guided tour</button><p>Version <strong>${e(state.info.version??'')}</strong></p><p>Built by <strong>Kelly Label Studio</strong> with an invoicing workflow developed for SSKT Logistics.</p><p class="muted">We share this open-source Windows app to help Indian small businesses create, reuse and manage GST invoices. The source uses the MIT licence.</p>`,btn('project-page','Source code','','data-id="source"')+btn('project-page','Updates & release notes','','data-id="updates"'))}
     ${section('Start menu',`<p>Refresh the app shortcut for this Windows account and open its folder. You can right-click the shortcut and choose <strong>Pin to Start</strong>.</p><p class="muted">Windows manages the pinned area and search results.</p>`,btn('repair-shortcut','Refresh Start menu shortcut'))}
     ${section('Cash flow &amp; expenses',`<p>Dashboard compares recorded receipts and expenses by payment date. Choose a month to see cash flow and spending by category.</p><p class="muted">Use Vendors to save regular payees. To link a previous payment, open Expenses → Edit and choose the saved vendor. Add bills there or save a copy. Report → Expense report creates a PDF with optional notes and references. Attached files stay out of reports.</p>`)}
     ${section('Workspace backup',`<p>Last successful backup</p><strong>${e(last)}</strong><p class="muted">Backups include invoices, PDFs, customers, services, receipts, expenses, vendors and receipt files. Restore checks the file and saves a safety copy of your current workspace.</p>${state.note?`<p class="notice">${e(state.note)}</p>`:''}`,btn('backup','Create backup')+btn('restore','Restore backup','subtle'))}
@@ -1647,16 +1686,27 @@ async function businessAction(action,id,button) {
     state.paymentForm=newPayment(state.invoices.find(r=>r.id===id));state.view='payments';render();
   } else if(action==='record-payment'||action==='delete-payment') {
     if(state.editingReceipt)return true;
-    if(action==='delete-payment'&&!await confirm('Remove this payment record?','The outstanding amount will be recalculated. This only changes your local payment record.','Remove payment'))return true;
+    if(action==='delete-payment'&&!await confirm('Remove this payment record?','This moves the receipt to the recycle bin and recalculates the local outstanding amount.','Remove payment'))return true;
     state.locked=true;button.disabled=true;
     try {
-      if(action==='record-payment')await invoke('save_payment',{invoice:state.paymentInvoice,value:paymentPayload(state.paymentForm)});
+      if(action==='record-payment'){
+        const value=paymentPayload(state.paymentForm);
+        const item={...value,invoice:state.paymentInvoice,paise:expensePaise(value.amount)};
+        let candidates=state.payments;
+        if(value.reference?.trim()){
+          try {candidates=(await invoke('search_data')).receipts;}catch{/* Check this invoice even if indexing fails. */}
+        }
+        const other=possibleDuplicate(candidates,item);
+        if(other&&!await confirm('Possible duplicate receipt',
+          `A similar receipt of ${inr(other.paise)} on ${other.day||other.date} exists for ${state.invoices.find(i=>i.id===other.invoice)?.number||'this invoice'}. Check the reference and amount before continuing.`,'Record anyway'))return true;
+        await invoke('save_payment',{invoice:state.paymentInvoice,value});
+      }
       else await invoke('delete_payment',{invoice:state.paymentInvoice,id});
       await refresh();state.payments=await invoke('list_payments',{invoice:state.paymentInvoice});
       state.paymentForm=newPayment(state.invoices.find(r=>r.id===state.paymentInvoice));render();notify('Payment records updated.');
     } finally {state.locked=false;button.disabled=false;}
   } else if(action==='restore') {
-    if(!await confirm('Restore this workspace from a backup?','The selected backup will replace the invoices, contacts, services, receipts, expenses, vendors and receipt files in this profile. A safety copy is saved first. Google Drive uploads are paused after restore.','Choose backup'))return true;
+    if(!await confirm('Restore this workspace from a backup?','The selected backup will replace the invoices, contacts, services, receipts, expenses, vendors and receipt files in this profile. A safety copy is saved first. Google Drive uploads and daily folder backups are paused after restore.','Choose backup'))return true;
     state.locked=true;button.disabled=true;
     try {
       await draftWrite;
@@ -1674,7 +1724,7 @@ async function businessAction(action,id,button) {
 }
 
 document.addEventListener('keydown',event=>{
-  if(!(event.ctrlKey||event.metaKey)||event.altKey||modal.open||businessPanel.open||q('#expense-editor[open],#vendor-editor[open]')||state.locked)return;
+  if(!(event.ctrlKey||event.metaKey)||event.altKey||modal.open||businessPanel.open||q('#workbench').open||q('#expense-editor[open],#vendor-editor[open]')||state.locked)return;
   const key=event.key.toLowerCase();
   if(key==='s'&&document.activeElement?.matches('[data-accent-control]')) {
     const input=document.activeElement;
@@ -1685,7 +1735,7 @@ document.addEventListener('keydown',event=>{
   let button;
   if(key==='n'){event.preventDefault();openDraft().catch(error=>notify(error.message??error,true));return;}
   if(key==='s')button=root.querySelector(`[data-action="${({draft:'save-draft',settings:'save-settings',contact:'save-customer',service:'save-service'})[state.view]}"]`);
-  if(key==='k'){event.preventDefault();root.querySelector('input[type=search]')?.focus();return;}
+  if(key==='k'){event.preventDefault();tools.open('search');return;}
   if(key==='enter'&&state.view==='draft')button=root.querySelector('[data-action="issue"]');
   if(button){event.preventDefault();button.click();}
 });

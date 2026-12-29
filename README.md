@@ -32,11 +32,32 @@ Choose **Change picture** to set a sidebar photo. The supplier logo on PDFs is c
 
 The date menu starts on **All dates**. Click a summary or payment tab, search and sort columns, then export the matching CSV. Payment status opens the payment history. The page icon exports the saved PDF. Open the row menu for Duplicate, Drive link, Share or upload retries.
 
+## Workspace tools in Beta 18
+
+- Press **Ctrl + K** to search invoices, references, customers, vendors, services, receipts and expenses in the current profile. This search uses saved fields and attachment names. It works offline.
+- The **+** beside search opens Quick actions, including Calendar, Customer outstanding, Guided tour, Activity history and Recycle bin. The bell shows due invoices and backup, upload and release alerts. Use **Customers → Outstanding** to review an open balance and its invoices. TDS stays informational.
+- Drag the sidebar edge, or focus it and press the arrow keys. The panel icon collapses and expands it. Double-click the edge to reset. Narrow windows use the compact layout. **Settings → Appearance** accepts custom colours for Light and Dark. The harbour illustration crops with the window and follows your accent.
+- The recycle bin keeps customers, services, expense entries with their receipt files, and receipts removed in this version. Activity starts at upgrade. Restoring a receipt rechecks the invoice balance. Archived vendors stay under Vendors. Draft discards and files individually removed from an expense are outside the bin.
+- On an invoice, choose **More actions → WhatsApp**. Review the message, optionally include an existing Drive link, and select Copy or Open WhatsApp. The second option passes the draft to WhatsApp as part of a web link. Confirm the recipient and send manually. Save the PDF first if you want to attach it. The app leaves sharing permissions alone.
+- **Settings → Software updates** checks published releases on demand or once per day when enabled. Download and installation are manual. Unpublished test builds are available only through the project team.
+
+### PDF review
+
+Choose **+ → Read a PDF** for a text PDF of up to 5 MB and 12 pages. Inspect the source and correct the fields. Choose an expense for money already paid and confirm the date, method and amount, or create a new sales invoice draft with its own number. Check items, rates, GST and totals in the editor. The importer never issues an invoice or records a customer payment. Image-only scans need manual entry.
+
+Optional local suggestions are under **Settings → PDF assistant**. The model slot is shared on this PC. The pinned [SmolLM2 135M Instruct Q4_K_M](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/tree/c6f2d396a5faa22c9722908d47e8da81a5d8cebc) download is verified before replacement. You can also select a trusted single-file GGUF v2/v3 instruction model up to 512 MB. Runtime compatibility and memory requirements vary. Use an updated WebView2. The assistant processes a short excerpt on request. Field extraction works without a model. Suggestions can be wrong even when the text appears in the source. Model files are separate from business backups.
+
+### Automatic folder backups
+
+Before upgrading, use **Settings → Local data → Create backup**. Then choose **Settings → Automatic folder backups** separately for each profile. Select a private folder outside the app data directory. Choose a folder synced by a desktop storage app for an off-PC copy without entering any API details in Invoicer In. Confirm cloud sync in that storage app. Files are unencrypted and include all business records, the recycle bin, saved PDFs and expense attachments. Keep the folder private.
+
+The first snapshot is created at setup. While open, the app checks at startup and every 15 minutes for a daily backup or retry. It keeps 30 recent verified copies in the destination and three local recovery copies. Choose **Back up now** before closing if the day’s changes need an immediate copy. Use **Local data → Restore backup** to recover a snapshot. Re-enable automatic backups and review the folder after restoring.
+
 ## Dashboard and vendors
 
 Choose **Dashboard** for the current month’s receipts, paid expenses and net cash flow. A customer payment counts on the day received, including payments against older invoices. Reference TDS and unpaid invoices are excluded. Net cash flow is receipts less expenses recorded in this business. It does not tell you the bank balance or taxable profit.
 
-The chart shows six calendar months. Select a pair of bars or use the month picker to move through time. The figures compare a completed month with the preceding full month. For a month in progress, the comparison runs through the same day of the preceding month or its last day, whichever comes first.
+The charts start at six calendar months. Select 1M, 3M, 6M or 12M for the trend and monthly comparison bars. The headline figures and spending breakdown cover the selected month. Outstanding aging and top customer balances always show today's open invoices. Use Customize to show or hide panels. Select a pair of bars or use the month picker to move through time. The figures compare a completed month with the preceding full month. For a month in progress, the comparison runs through the same day of the preceding month or its last day, whichever comes first.
 
 Choose **Vendors → Add vendor** to save a recurring payee. Only the name is required. Set an optional category and usual payment method, then choose **Record expense** to use them. Link old entries individually in **Expenses → Edit → Saved vendor**. Check the payee before saving. Vendor totals include only linked records, across all dates. Renaming or archiving a vendor preserves prior bills. Archived vendors can be restored in the Archived tab.
 

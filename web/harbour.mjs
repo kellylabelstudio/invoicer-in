@@ -10,7 +10,7 @@ const lit=Array.from({length:42},(_,i)=>`<circle cx="${(i*79)%336}" cy="${(i*i*2
 const crane=`<path d="M0 117 5 85h4l7 32H12L5 91h4l-6 26M5 85 7 66l3 19Z" fill="currentColor"/>
 <path d="M-27 85H21v2H-27Z M13 83h8v7h-8Z M-13 88h3v2h-3Z" fill="currentColor"/>
 <path d="M-27 85 7 66 21 86M-12 85 7 66M-11 89v13m-2 0h5m-4 6h24" fill="none" stroke="currentColor" stroke-width=".85"/>`;
-export const harbour=`<svg class="vista" viewBox="0 0 346 174" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+export const harbour=`<svg class="vista" viewBox="0 0 346 174" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
 <defs>
  <linearGradient id="sky" x2="0%" y2="100%"><stop stop-color="var(--sky)"/><stop offset=".64" stop-color="var(--mist)"/><stop offset="1" stop-color="var(--sunset)"/></linearGradient>
  <radialGradient id="glow"><stop stop-color="var(--sunset)"/><stop offset=".35" stop-color="var(--sunset)" stop-opacity=".64"/><stop offset="1" stop-color="var(--sunset)" stop-opacity="0"/></radialGradient>

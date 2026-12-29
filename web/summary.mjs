@@ -98,7 +98,7 @@ export function summarize({invoices,receipts},from,to) {
 
 // Work from the saved billing snapshot, including on receipts for older invoices.
 // Avoid a name-only join when unrelated companies have the same display name.
-function account(row) {
+export function account(row) {
   const party=row.data?.buyer??{...row,name:row.buyer};
   const clean=value=>String(value??'').trim().replace(/\s+/g,' ');
   const name=clean(party.name),gstin=clean(party.gstin).toUpperCase();

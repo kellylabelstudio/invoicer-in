@@ -18,3 +18,14 @@ for (const [pkg, file, output] of [
   await cp(join(packageRoot, 'dist', file), join(target, 'vendor', output));
 }
 await cp(join(dirname(require.resolve('pdf-lib/package.json')), 'LICENSE.md'), join(target, 'vendor', 'pdf-lib-LICENSE.md'));
+
+await cp(join(root,'node_modules/pdfjs-dist/standard_fonts'),join(target,'vendor/standard_fonts'),{recursive:true});
+// Lazy imports only. Normal invoicing does not load PDF.js or the model runtime.
+for (const [source, out] of [
+  ['pdfjs-dist/build/pdf.min.mjs','pdf.mjs'],
+  ['pdfjs-dist/build/pdf.worker.min.mjs','pdf.worker.mjs'],
+  ['pdfjs-dist/LICENSE','pdfjs-LICENSE'],
+  ['@wllama/wllama/esm/index.min.js','wllama.mjs'],
+  ['@wllama/wllama/esm/wasm/wllama.wasm','wllama.wasm'],
+  ['@wllama/wllama/LICENCE','wllama-LICENCE']
+]) await cp(join(root,'node_modules',source), join(target,'vendor',out));

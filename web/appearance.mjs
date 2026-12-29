@@ -1,5 +1,5 @@
 import { smartInterfacePercent } from './display.mjs';
-import { accentTokens, defaultAccents, normalizeColor } from './colors.mjs';
+import { accentTokens, defaultAccents, normalizeColor, harbourTokens } from './colors.mjs';
 export { accentPresets } from './colors.mjs';
 
 export const appearanceModes = [
@@ -82,10 +82,16 @@ export function setDensity(value) {
   localStorage.setItem(densityKey,value);document.documentElement.dataset.density=value;
 }
 
+let lastPalette={};
 function paintAppearance() {
   const theme=resolvedTheme();
   document.documentElement.dataset.theme = theme;
   for(const [name,value] of Object.entries(accentTokens(accents[theme],theme))) document.documentElement.style.setProperty(name,value);
+  for(const key of Object.keys(lastPalette))document.documentElement.style.removeProperty(key);
+  lastPalette=harbourTokens(accents[theme],theme);
+  if(Object.keys(lastPalette).length)document.documentElement.dataset.customAccent='';
+  else delete document.documentElement.dataset.customAccent;
+  for(const [key,value] of Object.entries(lastPalette))document.documentElement.style.setProperty(key,value);
   const icon = document.querySelector('[data-appearance-icon]');
   if (icon) icon.setAttribute('href', '#i-' + appearanceModes.find(([mode]) => mode === preference)[2]);
   for (const control of document.querySelectorAll('[data-appearance]')) {

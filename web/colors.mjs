@@ -48,3 +48,24 @@ export function accentTokens(value,theme) {
     '--feature-ink':ink, '--ambient-color':color,
   };
 }
+
+// Leave the original illustrated palettes intact for the two default accents.
+// Darken the banner independently of button colour so even yellow stays legible.
+export function harbourTokens(value,theme) {
+  const c=normalizeColor(value), dark=theme==='dark';
+  if(!c||c===defaultAccents[theme])return {};
+  const tone=(target,ratio)=>mixColor(c,target,ratio);
+  const shade=readableColor(tone('#142133',dark?.4:.2),'#ffffff',6);
+  const ink=accentTokens(c,theme)['--accent-ink'];
+  return {
+    '--back-start':mixColor(shade,'#071728',.62),'--back-mid':shade,
+    '--back-end':mixColor(shade,'#13283b',.12),'--bloom':tone('#ffffff',.23),
+    '--sky':dark?shade:tone('#b9e9ff',.29),'--mist':tone('#fff0df',dark?.32:.66),
+    '--sunset':tone('#ffdb98',.77),'--ridge':tone('#273049',.36),
+    '--water':tone('#b2d3ff',.3),'--sea':tone('#101632',.62),'--hull':tone('#09162a',.82),
+    '--cargo-0':shade,'--cargo-2':tone('#ffffff',.18),'--cargo-4':tone('#15182a',.5),
+    '--aero':readableColor(c,dark?'#171822':'#ffffff',3),
+    '--figure':ink,'--tint':tone(dark?'#171822':'#ffffff',.88),
+    '--emphasis':tone(dark?'#171822':'#ffffff',.93)
+  };
+}

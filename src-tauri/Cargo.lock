@@ -1834,7 +1834,7 @@ dependencies = [
 
 [[package]]
 name = "invoicer-in"
-version = "0.1.0-beta.17"
+version = "0.1.0-beta.18"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1845,6 +1845,7 @@ dependencies = [
  "reqwest 0.12.28",
  "rusqlite",
  "rust_decimal",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

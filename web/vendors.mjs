@@ -67,7 +67,7 @@ function entry(v, icon) {
   </form>`;
 }
 
-export async function bindVendors(page,{invoke,icon,state,notify,confirm,openExpense}) {
+export async function bindVendors(page,{invoke,icon,state,notify,confirm,openExpense,startVendor}) {
   const list=page.querySelector('#vendor-list'), add=page.querySelector('#new-vendor');
   const dialog=page.querySelector('dialog'), search=page.querySelector('input');
   let vendors,groups,archived=false;
@@ -159,4 +159,8 @@ export async function bindVendors(page,{invoke,icon,state,notify,confirm,openExp
     if(button.hasAttribute('data-add'))openExpense(selected.id);
   };
   paint();
+  if(startVendor){
+    const vendor=vendors.find(v=>v.id===startVendor);
+    if(vendor)edit(vendor);
+  }
 }

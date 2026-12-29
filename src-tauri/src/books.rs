@@ -339,6 +339,34 @@ mod tests {
     }
 
     #[test]
+    fn recycle_preserves_files_vendor_and_revision_and_rejects_stale_deletes() {
+        use crate::history;
+        let workspace=book();
+        let mut db=workspace.lock().unwrap();
+        let v=save_vendor(&db,vendor()).unwrap();
+        let payment=entry();
+        let data=b"%PDF-1.7 example";
+        let saved=save(&mut db,payment.clone(),Related{
+            add:vec![upload("original.pdf",data)],..with_vendor(&v.id)
+        }).unwrap();
+        let key=saved["attachments"][0]["id"].as_str().unwrap();
+        assert!(history::remove(&mut db,"Expense",&payment.id,"",5).is_err());
+        assert!(history::list(&db,true,None).unwrap().is_empty());
+        history::remove(&mut db,"Expense",&payment.id,"",1).unwrap();
+        assert!(register(&db).unwrap().is_empty());
+        let bin=history::list(&db,true,None).unwrap();
+        assert_eq!(bin[0]["files"],1);
+        let seq=bin[0]["seq"].as_i64().unwrap();
+        history::recover(&mut db,seq).unwrap();
+        assert!(history::recover(&mut db,seq).is_err());
+        assert_eq!(register(&db).unwrap()[0]["vendorId"],v.id);
+        assert_eq!(register(&db).unwrap()[0]["revision"],2);
+        assert_eq!(file(&db,&payment.id,key).unwrap().1,data.to_vec());
+        assert!(history::list(&db,true,None).unwrap().is_empty());
+        assert_eq!(history::list(&db,false,None).unwrap()[0]["verb"],"Restored");
+    }
+
+    #[test]
     fn file_changes_are_atomic_scoped_and_removed_with_expense() {
         let workspace=book();
         let mut db=workspace.lock().unwrap();

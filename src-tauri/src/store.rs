@@ -95,7 +95,7 @@ fn initialize(db: &Connection) -> Result<()> {
              CREATE TABLE IF NOT EXISTS workspace_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )
         .map_err(error)?;
-    Ok(())
+    crate::history::setup(db)
 }
 
 pub fn settings(db: &Connection) -> Result<Value> {
@@ -125,6 +125,15 @@ pub struct Summary {
     pub number: String,
     pub day: String,
     pub buyer: String,
+    pub customer_id: Option<String>,
+    pub gstin: Option<String>,
+    pub address: Option<String>,
+    pub address2: Option<String>,
+    pub journey: Option<String>,
+    pub container: Option<String>,
+    pub origin: Option<String>,
+    pub destination: Option<String>,
+    pub order: Option<String>,
     pub total: i64,
     pub legacy: bool,
     pub has_pdf: bool,
@@ -147,7 +156,16 @@ pub fn invoices(db: &Connection) -> Result<Vec<Summary>> {
          i.total, i.legacy, i.pdf IS NOT NULL, u.file_id, u.status, u.message,
          COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice=i.id),0),
          COALESCE(json_extract(i.data,'$.dueDate'),''),
-         (SELECT COUNT(*) FROM invoice_revisions r WHERE r.invoice=i.id), t.rate,t.paise
+         (SELECT COUNT(*) FROM invoice_revisions r WHERE r.invoice=i.id), t.rate,t.paise,
+         CAST(json_extract(i.data,'$.customerId') AS TEXT),
+         CAST(json_extract(i.data,'$.buyer.gstin') AS TEXT),
+         CAST(json_extract(i.data,'$.buyer.address') AS TEXT),
+         CAST(json_extract(i.data,'$.buyer.address2') AS TEXT),
+         CAST(json_extract(i.data,'$.journey') AS TEXT),
+         CAST(json_extract(i.data,'$.container') AS TEXT),
+         CAST(json_extract(i.data,'$.origin') AS TEXT),
+         CAST(json_extract(i.data,'$.destination') AS TEXT),
+         CAST(json_extract(i.data,'$.order') AS TEXT)
          FROM invoices i LEFT JOIN uploads u ON u.invoice=i.id
          LEFT JOIN next_tds t ON t.invoice=i.id ORDER BY i.day DESC, i.rowid DESC",
         )
@@ -172,6 +190,8 @@ pub fn invoices(db: &Connection) -> Result<Vec<Summary>> {
                 number: r.get(1)?,
                 day: r.get(2)?,
                 buyer: r.get(3)?,
+                customer_id:r.get(15)?,gstin:r.get(16)?,address:r.get(17)?,address2:r.get(18)?,
+                journey:r.get(19)?,container:r.get(20)?,origin:r.get(21)?,destination:r.get(22)?,order:r.get(23)?,
                 total: r.get(4)?,
                 legacy: r.get(5)?,
                 has_pdf: r.get(6)?,
@@ -882,7 +902,9 @@ pub fn restore_from(db: &mut Connection, path: &Path, safety: &Path) -> Result<(
     set_settings(&candidate, &preferences)?;
     candidate.execute("UPDATE uploads SET status='Paused',message='Restored backup. Reconnect Drive before uploading.' WHERE status IN ('Queued','Retrying','Uploading','Failed')",[]).map_err(error)?;
     backup_to(db, safety)?;
+    candidate.execute("DELETE FROM workspace_meta WHERE key='folderEnabled'",[]).map_err(error)?;
     copy_database(&candidate, db)?;
+    crate::history::setup(db)?;
     Ok(())
 }
 
@@ -1126,6 +1148,36 @@ mod workflow_tests {
         assert!(revise(&mut db, &id, 1, &original, b"%PDF-rejected".to_vec()).is_err());
     }
 
+    #[test]
+    fn recover_receipts_and_contacts_without_overpayment() {
+        use crate::history;
+        let store=Store::open(Path::new(":memory:")).unwrap();
+        let mut db=store.lock().unwrap();
+        let invoice=sample_invoice(&mut db);
+        let id=Uuid::new_v4().to_string();
+        let payment=json!({"id":id,"amount":"75.00","date":"2020-01-01","method":"UPI","reference":"demo","tds":"2"});
+        save_payment(&mut db,&invoice,payment.clone()).unwrap();
+        history::remove(&mut db,"Receipt",&id,&invoice,0).unwrap();
+        assert_eq!(invoices(&db).unwrap()[0].balance,11800);
+        let seq=history::list(&db,true,None).unwrap()[0]["seq"].as_i64().unwrap();
+        history::recover(&mut db,seq).unwrap();
+        assert_eq!(invoices(&db).unwrap()[0].balance,4300);
+        assert_eq!(history::records(&db).unwrap()["receipts"][0]["reference"],"demo");
+        history::remove(&mut db,"Receipt",&id,&invoice,0).unwrap();
+        let next=history::list(&db,true,None).unwrap()[0]["seq"].as_i64().unwrap();
+        let mut other=payment;
+        other["id"]=json!(Uuid::new_v4().to_string());
+        other["reference"]=json!("another");
+        save_payment(&mut db,&invoice,other).unwrap();
+        assert!(history::recover(&mut db,next).is_err());
+        assert_eq!(history::list(&db,true,None).unwrap().len(),1);
+        assert_eq!(invoices(&db).unwrap()[0].balance,4300);
+        let c=save_customer(&db,json!({"name":"Fictional Freight"})).unwrap();
+        history::remove(&mut db,"Customer",field(&c,"id"),"",0).unwrap();
+        let seq=history::list(&db,true,None).unwrap()[0]["seq"].as_i64().unwrap();
+        history::recover(&mut db,seq).unwrap();
+        assert!(history::recover(&mut db,seq).is_err());
+    }
     #[test]
     fn payments_are_idempotent_exact_and_cannot_overpay() {
         let store = Store::open(Path::new(":memory:")).unwrap();

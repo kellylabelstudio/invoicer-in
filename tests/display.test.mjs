@@ -34,7 +34,7 @@ async function appearance({saved={},dark=true,pixels={width:1280,height:680},dpi
   globalThis.matchMedia=query=>query.includes('prefers-color-scheme')?system:reduced;
   globalThis.localStorage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
   const properties=new Map();
-  globalThis.document={documentElement:{dataset:{},style:{setProperty:(key,value)=>properties.set(key,value)}},querySelector:()=>null,querySelectorAll:()=>[]};
+  globalThis.document={documentElement:{dataset:{},style:{removeProperty:key=>properties.delete(key),setProperty:(key,value)=>properties.set(key,value)}},querySelector:()=>null,querySelectorAll:()=>[]};
   globalThis.__TAURI__={core:{invoke:async(command,args)=>{assert.equal(command,'set_window_glass');calls.push(['material',args.enabled]);return args.enabled;}},window:{getCurrentWindow:()=>desktop},webview:{getCurrentWebview:()=>({setZoom:async value=>calls.push(['zoom',value])})}};
   const module=await import(`../web/appearance.mjs?test=${++instance}`);
   await module.displayReady;

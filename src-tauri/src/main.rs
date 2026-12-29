@@ -2,6 +2,9 @@
 
 mod desktop;
 mod books;
+mod history;
+mod folders;
+mod desktop_tools;
 mod display;
 mod drive;
 mod expenses;
@@ -208,10 +211,7 @@ fn save_customer(data: Data<'_>, value: Value) -> Result<Value> {
 
 #[tauri::command]
 fn delete_customer(data: Data<'_>, id: String) -> Result<()> {
-    data.lock()?
-        .execute("DELETE FROM customers WHERE id=?1", [id])
-        .map_err(store::error)?;
-    Ok(())
+    history::remove(&mut *data.lock()?,"Customer",&id,"",0)
 }
 
 #[tauri::command]
@@ -465,10 +465,7 @@ fn save_service(data: Data<'_>, value: Value) -> Result<Value> {
 
 #[tauri::command]
 fn delete_service(data: Data<'_>, id: String) -> Result<()> {
-    data.lock()?
-        .execute("DELETE FROM services WHERE id=?1", [id])
-        .map_err(store::error)?;
-    Ok(())
+    history::remove(&mut *data.lock()?,"Service",&id,"",0)
 }
 
 #[tauri::command]
@@ -527,7 +524,7 @@ async fn export_expense_file(app: AppHandle, data: Data<'_>, expense: String, id
 
 #[tauri::command]
 fn delete_expense(data: Data<'_>, id: String, revision: u32) -> Result<()> {
-    expenses::delete(&*data.lock()?, &id, revision)
+    history::remove(&mut *data.lock()?,"Expense",&id,"",revision)
 }
 
 #[tauri::command]
@@ -552,13 +549,39 @@ fn update_tds(data: Data<'_>, invoice: String, id: String, value: Value) -> Resu
 
 #[tauri::command]
 fn delete_payment(data: Data<'_>, invoice: String, id: String) -> Result<()> {
-    data.lock()?
-        .execute(
-            "DELETE FROM payments WHERE invoice=?1 AND id=?2",
-            params![invoice, id],
-        )
-        .map_err(store::error)?;
-    Ok(())
+    history::remove(&mut *data.lock()?,"Receipt",&id,&invoice,0)
+}
+
+#[tauri::command]
+async fn folder_backup(app: AppHandle,data:Data<'_>,action:String)->Result<Value>{
+    let root=app.path().app_local_data_dir().map_err(|e|e.to_string())?;
+    let data=Arc::clone(data.inner());
+    tauri::async_runtime::spawn_blocking(move ||{
+        if action=="choose" {
+            let Some(p)=app.dialog().file().set_title("Choose a private backup folder").blocking_pick_folder()
+               else{return Ok(Value::Null);};
+            return folders::run(&data,&root,"enable",Some(p.into_path().map_err(|e|e.to_string())?));
+        }
+        if !matches!(action.as_str(),"info"|"enable"|"pause"|"tick"|"now"){
+            return Err("Unknown backup action.".into());
+        }
+        folders::run(&data,&root,&action,None)
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+fn activity(data:Data<'_>,bin:bool,before:Option<i64>)->Result<Vec<Value>> {
+    history::list(&*data.lock()?,bin,before)
+}
+
+#[tauri::command]
+fn recover_record(data:Data<'_>,seq:i64)->Result<()> {
+    history::recover(&mut *data.lock()?,seq)
+}
+
+#[tauri::command]
+fn search_data(data:Data<'_>)->Result<Value> {
+    history::records(&*data.lock()?)
 }
 
 #[tauri::command]
@@ -708,6 +731,14 @@ fn main() {
             update_tds,
             set_next_tds,
             app_info,
+            activity,
+            recover_record,
+            folder_backup,
+            desktop_tools::check_updates,
+            desktop_tools::whatsapp_draft,
+            desktop_tools::local_model,
+            desktop_tools::model_block,
+            search_data,
             open_project_page,
             repair_start_menu,
             restore_backup,
