@@ -150,7 +150,7 @@ mod tests {
         assert_eq!(fs::read_dir(&dir).unwrap().count(),2);
         run(&store,path,"pause",None).unwrap();
         assert!(run(&store,path,"tick",None).unwrap().is_null());
-        profiles::switch(path,&mut *store.lock().unwrap(),None,Some("Fictional")).unwrap();
+        profiles::switch(path,&mut *store.lock().unwrap(),None,Some("Fictional".to_owned())).unwrap();
         assert!(run(&store,path,"info",None).unwrap()["directory"].is_null());
     }
     #[test]
