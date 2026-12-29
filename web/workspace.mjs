@@ -18,18 +18,20 @@ export function toolbar(icon){
     <button type="button" data-tool="alerts" title="Notifications" aria-label="Notifications">${icon('bell')}</button>
   </div>`;
 }
-export function sidebarTools(icon) {
-  return `<div id="rail-grip" tabindex="0" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" title="Drag to resize · Double-click to reset"></div>
-    <button type="button" id="rail-toggle" aria-label="Collapse sidebar" title="Collapse sidebar">${icon('rail')}</button>`;
+// A blurred top bar creates its own containing block for fixed descendants.
+// Keep the divider beside the sidebar so scrolling never adds the bar's offset.
+export const sidebarGrip=`<div id="rail-grip" tabindex="0" role="separator" aria-controls="sidebar" aria-label="Resize sidebar" aria-orientation="vertical" title="Drag to resize · Double-click to reset"></div>`;
+export function sidebarToggle(icon) {
+  return `<button type="button" id="rail-toggle" aria-controls="sidebar" aria-label="Collapse sidebar" title="Collapse sidebar">${icon('rail')}</button>`;
 }
 function sidebar(){
   const html=document.documentElement,bar=document.querySelector('#rail-grip'),toggle=document.querySelector('#rail-toggle');
-  let dragging=false;
+  let drag=null;
   function resize(width){
     const compact=width===0;
-    const max=Math.min(348,Math.floor(html.clientWidth-815));
+    const max=Math.max(196,Math.min(348,html.clientWidth-815));
     html.toggleAttribute('data-compact-rail',compact);
-    if(width==null||html.clientWidth<=1023)html.style.removeProperty('--side');
+    if(width==null||window.innerWidth<1024)html.style.removeProperty('--side');
     else html.style.setProperty('--side',(compact?72:Math.max(196,Math.min(max,width)))+'px');
     bar.setAttribute('aria-valuemin','72');
     bar.setAttribute('aria-valuemax',String(max));
@@ -48,17 +50,19 @@ function sidebar(){
   }
   toggle.onclick=()=>set(html.hasAttribute('data-compact-rail')?null:0);
   bar.onpointerdown=ev=>{
-    if(ev.button!==0)return;
+    if(ev.button!==0||drag)return;
+    const rect=bar.getBoundingClientRect();
     bar.setPointerCapture(ev.pointerId);
-    dragging=true;
+    drag={id:ev.pointerId,offset:ev.clientX-(rect.left+rect.right)/2};
     ev.preventDefault();
   };
   bar.onpointermove=ev=>{
-    if(!dragging)return;
-    const x=ev.clientX*html.clientWidth/window.innerWidth;
+    if(ev.pointerId!==drag?.id)return;
+    // Both pointer and divider are in viewport CSS pixels, even with a scrollbar.
+    const x=ev.clientX-drag.offset;
     set(x<135?0:Math.min(348,Math.round(x)));
   };
-  bar.onlostpointercapture=()=>dragging=false;
+  bar.onlostpointercapture=ev=>{if(ev.pointerId===drag?.id)drag=null;};
   bar.ondblclick=()=>{localStorage.removeItem('rail-width');set(null);};
   bar.onkeydown=ev=>{
     if(ev.key==='Enter')toggle.click();

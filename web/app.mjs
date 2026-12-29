@@ -1,7 +1,7 @@
 import {ratePoints,withholding,defaultRate,paymentPayload,editReceiptTds,tdsPatch} from './tds.mjs';
 import {route,windowControls,connectTitlebar,paintWindowButton} from './window.mjs';
 import {harbour} from './harbour.mjs';
-import {workspace,toolbar,sidebarTools} from './workspace.mjs';
+import {workspace,toolbar,sidebarGrip,sidebarToggle} from './workspace.mjs';
 import {utilitySettings} from './utilities.mjs';
 import {possibleDuplicate} from './ledger.mjs';
 import {expensesView, bindExpenses, expensePaise} from './expenses.mjs';
@@ -142,10 +142,10 @@ function frame(content){
  const main=state.view==='invoices';
  const upper= nav.some(([id])=>state.view===id)?'<h1 data-tauri-drag-region>'+panelTitle()+'</h1>':('<button class="backlink" data-action="nav" data-id="invoices">Invoices</button>'+icon('chevron')+'<strong>'+panelTitle()+'</strong>');
  const draft=state.draft&&!state.draft.editRecord;
- return '<div class="ambient" aria-hidden="true"></div><div class="shell" data-view="'+state.view+'"><aside class="sidebar"><div class="brand" data-tauri-drag-region><img width="39" height="39" src="./assets/app-icon.png" alt=""><div class="brand-text"><strong>Invoicer In</strong><span>Kelly Label Studio</span></div></div>'+
+ return '<div class="ambient" aria-hidden="true"></div><div class="shell" data-view="'+state.view+'"><aside class="sidebar" id="sidebar"><div class="brand" data-tauri-drag-region><img width="39" height="39" src="./assets/app-icon.png" alt=""><div class="brand-text"><strong>Invoicer In</strong><span>Kelly Label Studio</span></div></div>'+
  btn('new',draft?'Open draft':'Create invoice','primary sidebar-create','aria-label="'+(draft?'Open draft':'Create invoice')+'"',draft?'invoice':'plus')+
- '<nav class="nav" aria-label="Main">'+nav.slice(0,-2).map(navItem).join('')+'</nav>'+route+'<div class="lower"><nav class="nav" aria-label="Support">'+nav.slice(-2).map(navItem).join('')+'</nav><button class="profile" data-ui="profile" aria-haspopup="menu" aria-label="Switch profile · '+e(book.name)+'">'+businessPortrait(book)+'<span class="company">'+e(book.name)+'</span>'+icon('double')+'</button></div></aside>'+
- '<main class="workspace"><div class="topbar" data-tauri-drag-region>'+sidebarTools(icon)+'<div class="trail" data-tauri-drag-region><div class="context" data-tauri-drag-region><span class="mini-title" data-tauri-drag-region>Invoicer In</span><div class="crumb-line" data-tauri-drag-region>'+upper+'</div></div>'+(main?act('dates','<span>'+e(invoicePeriods(state.invoices).get(period)||'All dates')+'</span>'+icon('down'),'date','dates'):'')+'</div>'+
+ '<nav class="nav" aria-label="Main">'+nav.slice(0,-2).map(navItem).join('')+'</nav>'+route+'<div class="lower"><nav class="nav" aria-label="Support">'+nav.slice(-2).map(navItem).join('')+'</nav><button class="profile" data-ui="profile" aria-haspopup="menu" aria-label="Switch profile · '+e(book.name)+'">'+businessPortrait(book)+'<span class="company">'+e(book.name)+'</span>'+icon('double')+'</button></div></aside>'+sidebarGrip+
+ '<main class="workspace"><div class="topbar" data-tauri-drag-region>'+sidebarToggle(icon)+'<div class="trail" data-tauri-drag-region><div class="context" data-tauri-drag-region><span class="mini-title" data-tauri-drag-region>Invoicer In</span><div class="crumb-line" data-tauri-drag-region>'+upper+'</div></div>'+(main?act('dates','<span>'+e(invoicePeriods(state.invoices).get(period)||'All dates')+'</span>'+icon('down'),'date','dates'):'')+'</div>'+
  toolbar(icon)+'<div class="topbar-actions">'+act('drive',connected?'Drive connected':'Local only',connected?'okcloud':'lock','cloudstatus '+(connected?'online':''))+
  '<div class="mats"><button type="button" class="glass-toggle" data-action="toggle-glass" data-glass-toggle aria-label="Glass appearance">'+icon('sparkles')+'<span data-glass-label>Glass</span></button><button type="button" class="display-size-button" data-action="display-settings" aria-label="Adjust display size" title="Adjust display size">'+icon('scale')+'<span data-display-size></span></button></div>'+appearanceControls(true)+windowControls+'</div></div><div class="page-body">'+content+'</div></main></div>';
 }
